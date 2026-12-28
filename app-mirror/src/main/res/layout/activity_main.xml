@@ -1,175 +1,89 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="@color/bg_primary"
-    android:fitsSystemWindows="true">
-
-    <!-- 顶部标题栏 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="12dp">
-
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="屏易连"
-            android:textSize="22sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/exitBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:minWidth="64dp"
-            android:text="退出"
-            style="@style/Widget.App.Button.Danger" />
-    </LinearLayout>
-
-    <!-- 主界面内容 -->
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <!-- 状态卡片 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/card_background"
-                android:orientation="vertical"
-                android:padding="20dp"
-                android:layout_marginBottom="12dp"
-                android:elevation="2dp">
-
-                <TextView
-                    android:id="@+id/mirrorStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:textSize="16sp"
-                    android:textColor="@color/text_primary"
-                    android:lineSpacingExtra="4dp"
-                    android:gravity="center" />
-            </LinearLayout>
-
-            <!-- 操作按钮区域 -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/card_background"
-                android:orientation="vertical"
-                android:padding="16dp"
-                android:layout_marginBottom="12dp"
-                android:elevation="2dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="快捷操作"
-                    android:textSize="13sp"
-                    android:textColor="@color/text_secondary"
-                    android:textStyle="bold"
-                    android:letterSpacing="0.05"
-                    android:layout_marginBottom="12dp" />
-
-                <LinearLayout
-                    android:id="@+id/buttonContainer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/settingsBtn"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginEnd="6dp"
-                        android:text="⚙ 设置"
-                        style="@style/Widget.App.Button.Secondary" />
-
-                    <Button
-                        android:id="@+id/screenOffBtn"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="6dp"
-                        android:layout_marginEnd="6dp"
-                        android:text="🌙 熄屏"
-                        style="@style/Widget.App.Button.Primary" />
-
-                    <Button
-                        android:id="@+id/touchScreenBtn"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="6dp"
-                        android:text="👆 触摸屏"
-                        style="@style/Widget.App.Button.Primary" />
-                </LinearLayout>
-
-                <!-- 切换镜像模式按钮 -->
-                <Button
-                    android:id="@+id/switchModeBtn"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:text="🔄 切换回镜像模式"
-                    android:visibility="gone"
-                    style="@style/Widget.App.Button.Warning" />
-            </LinearLayout>
-
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/bg_primary" android:fillViewport="true" android:clipToPadding="false"
+    android:fitsSystemWindows="true" android:scrollbars="none">
+    <LinearLayout style="@style/CSColumn" android:paddingHorizontal="@dimen/cs_gutter" android:paddingVertical="16dp">
+        <LinearLayout style="@style/CSRow" android:layout_marginBottom="18dp">
+            <ImageView android:layout_width="42dp" android:layout_height="42dp"
+                android:src="@drawable/yingyu_mark" android:importantForAccessibility="no" android:layout_marginEnd="12dp" />
+            <TextView style="@style/App.Title" android:layout_width="0dp" android:layout_weight="1"
+                android:text="@string/app_name" android:textSize="25sp" />
+            <Button android:id="@+id/settingsBtn" style="@style/CSAction" android:layout_width="wrap_content" android:minWidth="48dp"
+                android:minHeight="48dp" android:drawableStart="@drawable/cs_gear" android:drawablePadding="6dp" android:text="@string/cs_settings" />
         </LinearLayout>
-    </ScrollView>
-
-    <!-- 日志面板 -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="140dp"
-        android:orientation="vertical"
-        android:background="@drawable/log_panel_background"
-        android:elevation="4dp">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="运行日志"
-            android:textSize="12sp"
-            android:textColor="@color/text_secondary"
-            android:textStyle="bold"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="4dp" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/logRecyclerView"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="4dp"
-            android:clipToPadding="false" />
+        <com.connect_screen.shared.Dashboard style="@style/CSColumn">
+        <LinearLayout style="@style/CSColumn">
+            <LinearLayout style="@style/App.Card" android:padding="20dp" android:background="@drawable/hero_background">
+                <LinearLayout style="@style/CSRow">
+                    <View android:id="@+id/statusIndicator" android:layout_width="9dp" android:layout_height="9dp"
+                        android:layout_marginEnd="8dp" android:background="@drawable/status_pill_idle" android:importantForAccessibility="no" />
+                    <TextView android:id="@+id/connectionType" style="@style/App.Eyebrow" android:textSize="13sp"
+                        android:letterSpacing="0.04" android:text="@string/cs_wired_outputs" android:textColor="@color/hero_secondary" />
+                </LinearLayout>
+                <ImageView android:layout_width="match_parent" android:layout_height="132dp" android:importantForAccessibility="no"
+                    android:scaleType="fitCenter" android:src="@drawable/cs_screens" />
+                <TextView android:id="@+id/statusLabel" style="@style/App.Title"
+                    android:text="@string/cs_waiting_for_output" android:textColor="@color/white" android:textSize="26sp"
+                    android:accessibilityLiveRegion="polite" />
+                <TextView android:id="@+id/mirrorStatus" style="@style/App.Body" android:text="@string/cs_output_autostart"
+                    android:layout_marginTop="5dp" android:textColor="@color/hero_secondary" />
+                <Button android:id="@+id/permissionBtn" style="@style/Widget.App.Button.Base" android:textColor="@color/white"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/glass"
+                    android:layout_marginTop="14dp" android:text="@string/cs_rescan" />
+            </LinearLayout>
+            <LinearLayout style="@style/App.Card" android:orientation="horizontal" android:gravity="center_vertical"
+                android:paddingVertical="10dp" android:paddingHorizontal="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/cs_shield"
+                    android:importantForAccessibility="no" android:layout_marginEnd="12dp" />
+                <LinearLayout style="@style/CSHalf">
+                    <TextView android:id="@+id/shizukuStatusPrefix" style="@style/App.Title" android:text="@string/cs_shizuku"
+                        android:textSize="15sp" android:gravity="center_vertical" />
+                    <TextView android:id="@+id/shizukuStatus" style="@style/App.Body" android:text="@string/cs_permission_check" android:textSize="12sp" />
+                </LinearLayout>
+                <View android:id="@+id/shizukuStatusDot" android:layout_width="8dp" android:layout_height="8dp"
+                    android:background="@drawable/status_pill_idle" android:importantForAccessibility="no" />
+                <Button android:id="@+id/shizukuPermissionBtn" style="@style/Widget.App.Button.Secondary"
+                    android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/cs_authorize" android:visibility="gone" />
+            </LinearLayout>
+            <LinearLayout style="@style/CSColumn">
+                <Button android:id="@+id/diagnosticsBtn" style="@style/CSAction" android:drawableStart="@drawable/cs_list" android:text="@string/cs_diagnostics_expand" />
+                <LinearLayout android:id="@+id/diagnosticsPanel" style="@style/App.Card" android:visibility="gone">
+                    <androidx.recyclerview.widget.RecyclerView android:id="@+id/logRecyclerView"
+                        android:layout_width="match_parent" android:layout_height="200dp" android:padding="8dp"
+                        android:scrollbars="vertical" android:background="@drawable/field_bg" />
+                    <Button android:id="@+id/shareLogsBtn" style="@style/Widget.App.Button.Secondary" android:text="@string/cs_share_logs"
+                        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout style="@style/CSColumn">
+            <TextView style="@style/CSBlock" android:text="@string/cs_projection_mode" />
+            <LinearLayout style="@style/CSRow" android:baselineAligned="false">
+                <Button android:id="@+id/switchModeBtn" style="@style/CSQuick" android:layout_marginEnd="6dp"
+                    android:drawableTop="@drawable/cs_mirror" android:text="@string/cs_mirror_mode" />
+                <Button android:id="@+id/singleModeBtn" style="@style/CSQuick" android:layout_marginStart="6dp"
+                    android:drawableTop="@drawable/cs_extend" android:text="@string/cs_independent_mode" />
+            </LinearLayout>
+            <TextView android:id="@+id/modeHint" style="@style/CSFine" android:text="@string/cs_mirror_summary" />
+            <Button android:id="@+id/pickAppBtn" style="@style/CSAction" android:layout_marginBottom="10dp"
+                android:drawableStart="@drawable/cs_grid" android:drawableEnd="@drawable/cs_arrow" android:text="@string/cs_pick_app" />
+            <TextView style="@style/CSBlock" android:text="@string/cs_quick_controls" />
+            <LinearLayout style="@style/CSRow" android:baselineAligned="false">
+                <Button android:id="@+id/screenOffBtn" style="@style/CSQuick" android:layout_marginEnd="6dp"
+                    android:drawableTop="@drawable/cs_sleep" android:text="@string/cs_sleep_panel" />
+                <Button android:id="@+id/touchScreenBtn" style="@style/CSQuick" android:layout_marginStart="6dp"
+                    android:drawableTop="@drawable/cs_touch" android:text="@string/cs_touchpad" />
+            </LinearLayout>
+            <TextView android:id="@+id/controlHint" style="@style/CSFine" android:text="@string/cs_wake_hint" />
+            <androidx.appcompat.widget.SwitchCompat android:id="@+id/autoSleepSwitch" android:text="@string/cs_auto_sleep"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+                android:paddingHorizontal="16dp" android:textSize="15sp" android:textColor="@color/text_primary"
+                android:background="@drawable/tile_idle" />
+            <Button android:id="@+id/exitBtn" style="@style/Widget.App.Button.Base" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/cs_stop_and_exit"
+                android:textColor="@color/danger" android:background="?attr/selectableItemBackground" />
+        </LinearLayout>
+        </com.connect_screen.shared.Dashboard>
     </LinearLayout>
-
-</LinearLayout> 
+</ScrollView>

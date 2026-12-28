@@ -21,6 +21,7 @@ public interface IDisplayManager extends IInterface {
     int createVirtualDisplay(IVirtualDisplayCallback callback,
                              IMediaProjection projectionToken, String packageName, String name,
                              int width, int height, int densityDpi, Surface surface, int flags, String uniqueId);
+    void releaseVirtualDisplay(IVirtualDisplayCallback callback);
     boolean requestDisplayPower(int displayId, int state);
     boolean requestDisplayPower(int displayId, boolean state);
 }

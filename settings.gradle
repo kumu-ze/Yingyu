@@ -20,9 +20,14 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'Connect Screen'
+rootProject.name = 'Yingyu'
 include ':app-extend'
 include ':app-mirror'
 include ':hidden-api-stub'
 include ':termux-x11-app'
-include ':termux-x11-shell-loader' 
+// The standalone loader reads a pre-existing signing key during configuration.
+// A first build of the Android apps must work before that key exists.
+if (providers.gradleProperty('x11Loader').isPresent() ||
+        gradle.startParameter.taskNames.any { it.contains('termux-x11-shell-loader') }) {
+    include ':termux-x11-shell-loader'
+}

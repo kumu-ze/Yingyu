@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cs_back_to_settings">返回投屏设置</string>
+    <string name="cs_settings">设置</string>
+    <string name="cs_rescan">重新检测</string>
+    <string name="cs_projection_mode">投屏模式</string>
+    <string name="cs_mirror_mode">镜像同屏</string>
+    <string name="cs_independent_mode">独立异屏</string>
+    <string name="cs_mirror_summary">主屏与外屏显示同一画面</string>
+    <string name="cs_auto_sleep">连接后自动息屏</string>
+    <string name="cs_stop_and_exit">停止服务并退出</string>
+    <string name="cs_back_to_home">返回控制台</string>
+    <string name="cs_projection_settings">投屏设置</string>
+    <string name="cs_change_external_app">更换副屏应用</string>
+    <string name="cs_scale_dpi">界面缩放 · DPI</string>
+    <string name="cs_default_dpi">160</string>
+    <string name="cs_save">保存</string>
+    <string name="cs_external_dpi">副屏 DPI</string>
+    <string name="cs_touchscreen_control">在主屏触控副屏</string>
+    <string name="cs_assign_inputs">将外接键鼠分配到副屏</string>
+    <string name="cs_external_keyboard">在副屏显示输入法</string>
+    <string name="cs_reconnect_hint">下次连接时应用显示和输入设置。</string>
+    <string name="cs_permissions">权限</string>
+    <string name="cs_overlay">悬浮窗</string>
+    <string name="cs_accessibility">无障碍</string>
+    <string name="cs_disable_accessibility">停用本应用的无障碍功能</string>
+    <string name="cs_power_settings">主屏与电源</string>
+    <string name="cs_prefer_black">异屏时改用低亮度黑屏</string>
+    <string name="cs_keep_awake">后台投屏时保持唤醒（最长 4 小时）</string>
+    <string name="cs_sleep_help">按音量键唤醒主屏。低亮度黑屏下，轻触即可恢复。</string>
+    <string name="cs_video_audio">画面与声音</string>
+    <string name="cs_follow_rotation">跟随画面旋转</string>
+    <string name="cs_crop_borders">镜像时自动裁剪黑边</string>
+    <string name="cs_match_aspect_ratio">镜像时匹配外屏宽高比</string>
+    <string name="cs_floating_controls">悬浮控制</string>
+    <string name="cs_hide_back">自动隐藏悬浮返回键</string>
+    <string name="cs_show_back_mirror">镜像时显示悬浮返回键</string>
+    <string name="cs_displaylink">DisplayLink</string>
+    <string name="cs_output_resolution">调整输出分辨率</string>
+    <string name="cs_output_resolution_hint">仅调整 DisplayLink 扩展坞的输出。Type-C 直连分辨率由系统和显示器协商。</string>
+    <string name="cs_resolution_presets">预设分辨率</string>
+    <string name="cs_width">宽度</string>
+    <string name="cs_height">高度</string>
+    <string name="cs_refresh_rate">刷新率</string>
+    <string name="cs_hz">Hz</string>
+</resources>

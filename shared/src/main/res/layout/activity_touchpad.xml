@@ -1,0 +1,26 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/CSColumn" android:layout_height="match_parent" android:background="@color/bg_primary"
+    android:fitsSystemWindows="true" android:paddingHorizontal="@dimen/cs_gutter" android:paddingVertical="16dp">
+    <LinearLayout style="@style/CSRow">
+        <TextView style="@style/App.Title" android:layout_width="0dp" android:layout_weight="1" android:textSize="23sp" android:text="@string/cs_external_touchpad" />
+        <Button style="@style/Widget.App.Button.Secondary" android:id="@+id/exitButton" android:layout_width="wrap_content"
+            android:layout_height="48dp" android:text="@string/cs_done" />
+    </LinearLayout>
+    <LinearLayout style="@style/CSRow" android:layout_marginVertical="14dp">
+        <Spinner android:id="@+id/modeSpinner" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:contentDescription="@string/cs_cursor_mode" />
+        <Button style="@style/Widget.App.Button.Secondary" android:id="@+id/switchModeButton" android:layout_width="wrap_content"
+            android:layout_height="48dp" android:text="@string/cs_switch_mode" />
+    </LinearLayout>
+    <TextView android:id="@+id/touchpad_area" style="@style/App.Body" android:layout_height="0dp" android:layout_weight="1"
+        android:padding="18dp" android:gravity="center" android:background="@drawable/touchpad_background"
+        android:clickable="true" android:focusable="true" android:lineSpacingExtra="8dp" />
+    <LinearLayout style="@style/CSRow" android:layout_marginTop="16dp">
+        <ImageButton style="@style/CSHalf" android:id="@+id/backButton" android:layout_height="58dp"
+            android:src="@drawable/cs_back" android:contentDescription="@string/cs_external_back" android:background="@drawable/tile_idle" />
+        <ImageButton style="@style/CSHalf" android:id="@+id/homeButton" android:layout_height="58dp" android:layout_marginHorizontal="10dp"
+            android:src="@drawable/cs_grid" android:contentDescription="@string/cs_reopen_app" android:background="@drawable/tile_idle" />
+        <ImageButton style="@style/CSHalf" android:id="@+id/goDarkButton" android:layout_height="58dp"
+            android:src="@drawable/cs_sleep" android:contentDescription="@string/cs_sleep_panel" android:background="@drawable/tile_idle" />
+    </LinearLayout>
+</LinearLayout>

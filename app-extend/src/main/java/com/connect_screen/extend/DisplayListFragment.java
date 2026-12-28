@@ -1,6 +1,7 @@
 package com.connect_screen.extend;
 
 import android.content.Context;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
@@ -17,39 +18,80 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.util.ArrayList;
 import java.util.List;
 
-public class DisplayListFragment extends Fragment {
+public class DisplayListFragment extends Fragment implements DisplayManager.DisplayListener {
+    private DisplayManager manager;
+    private final List<Display> displays = new ArrayList<>();
+    private final DisplayAdapter adapter = new DisplayAdapter(displays, this::onDisplayItemClick);
+
+    @Override public void onStart() {
+        super.onStart();
+        if (manager == null) return;
+        manager.registerDisplayListener(this, new android.os.Handler(android.os.Looper.getMainLooper()));
+        reload();
+    }
+
+    @Override public void onStop() {
+        if (manager != null) manager.unregisterDisplayListener(this);
+        super.onStop();
+    }
+
+    @Override public void onDestroyView() {
+        View root = getView();
+        if (root != null) ((RecyclerView) root.findViewById(R.id.recyclerView)).setAdapter(null);
+        manager = null;
+        displays.clear();
+        super.onDestroyView();
+    }
+
+    @Override public void onDisplayAdded(int id) { reload(); }
+    @Override public void onDisplayRemoved(int id) { reload(); }
+    @Override public void onDisplayChanged(int id) { reload(); }
+
+    private void reload() {
+        if (manager == null || getView() == null) return;
+        displays.clear();
+        for (Display display : manager.getDisplays()) {
+            if (display == null || !display.isValid()) continue;
+            int id = display.getDisplayId();
+            if (id != State.bridgeDisplayId && id != State.mirrorDisplayId) displays.add(display);
+        }
+        displays.sort((a, b) -> Boolean.compare(a.getDisplayId() == 0, b.getDisplayId() == 0));
+        boolean hasOutput = !displays.isEmpty() && displays.get(0).getDisplayId() != Display.DEFAULT_DISPLAY;
+        ((TextView) getView().findViewById(R.id.headerText)).setText(hasOutput
+                ? "选择外接显示器，在详情页打开副屏应用。" : "暂未发现外屏，接入视频线后会自动显示。");
+        adapter.notifyDataSetChanged();
+    }
+
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_display_list, container, false);
 
-        // 获取Display信息
-        DisplayManager displayManager = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
-        // 获取所有显示器
-        Display[] displays = displayManager.getDisplays();
-
-        // 设置RecyclerView
-        RecyclerView recyclerView = view.findViewById(R.id.recyclerView);
-        recyclerView.setLayoutManager(new LinearLayoutManager(getContext()));
-        List<Display> displayList = new ArrayList<>();
-        for (Display display : displays) {
-            if (display.getDisplayId() != State.bridgeDisplayId && display.getDisplayId() != State.mirrorDisplayId) {
-                displayList.add(display);
-            }
-        }
-        recyclerView.setAdapter(new DisplayAdapter(displayList, this::onDisplayItemClick));
+        Context context = requireContext();
+        manager = context.getSystemService(DisplayManager.class);
+        RecyclerView list = view.findViewById(R.id.recyclerView);
+        list.setLayoutManager(new LinearLayoutManager(context));
+        list.setAdapter(adapter);
 
         // 添加按钮点击事件
         view.findViewById(R.id.btnOpenCast).setOnClickListener(v -> {
             Intent intent = new Intent();
             intent.setAction(android.provider.Settings.ACTION_CAST_SETTINGS);
-            startActivity(intent);
+            try {
+                context.startActivity(intent);
+            } catch (ActivityNotFoundException exception) {
+                State.log("系统没有可用的投屏设置页面: " + exception.getMessage());
+            }
         });
 
         return view;
     }
 
     private void onDisplayItemClick(Display display) {
-        State.breadcrumbManager.pushBreadcrumb("屏幕 " + display.getDisplayId(), () -> DisplayDetailFragment.newInstance(display.getDisplayId()));
+        BreadcrumbManager manager = State.breadcrumbManager;
+        if (manager != null && display != null && display.isValid()) {
+            manager.pushBreadcrumb("屏幕 " + display.getDisplayId(),
+                    () -> DisplayDetailFragment.newInstance(display.getDisplayId()));
+        }
     }
 
     // 修改适配器类
@@ -77,12 +119,13 @@ public class DisplayListFragment extends Fragment {
         @Override
         public void onBindViewHolder(ViewHolder holder, int position) {
             Display display = displayList.get(position);
-            String displayInfo = String.format("显示器 ID: %d\n分辨率: %dx%d",
-                display.getDisplayId(),
-                display.getWidth(),
-                display.getHeight());
-            holder.displayId.setText(displayInfo);
-            holder.displayName.setText("显示器名称: " + display.getName());
+            android.graphics.Point size = new android.graphics.Point();
+            display.getRealSize(size);
+            boolean internal = display.getDisplayId() == Display.DEFAULT_DISPLAY;
+            holder.displayId.setText(display.getName());
+            holder.displayName.setText(size.x + " × " + size.y + "   ·   " + Math.round(display.getRefreshRate())
+                    + " Hz   ·   " + (internal ? "主屏" : "ID " + display.getDisplayId()));
+            holder.btnViewDetail.setText(internal ? "参数" : "管理");
 
             // 设置整个项目的点击事件
             holder.itemView.setOnClickListener(v -> clickListener.onDisplayClick(display));

@@ -51,8 +51,12 @@ public class PureBlackActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        int target = State.lastSingleAppDisplay;
+        if (target <= 0 || getSystemService(DisplayManager.class).getDisplay(target) == null) {
+            finish();
+            return;
+        }
         State.isInPureBlackActivity = this;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         // 隐藏标题栏
@@ -66,6 +70,14 @@ public class PureBlackActivity extends AppCompatActivity {
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
         Window window = getWindow();
+        WindowManager.LayoutParams dim = window.getAttributes();
+        dim.screenBrightness = 0.01f;
+        window.setAttributes(dim);
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        androidx.core.view.WindowInsetsControllerCompat bars =
+                new androidx.core.view.WindowInsetsControllerCompat(window, window.getDecorView());
+        bars.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+        bars.setSystemBarsBehavior(androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false);
         }
@@ -103,7 +115,7 @@ public class PureBlackActivity extends AppCompatActivity {
         view.setOnTouchListener((v, event) -> {
             if (isExternalDevice(event)) {
                 Display targetDisplay = displayManager.getDisplay(State.lastSingleAppDisplay);
-                if (targetDisplay == null)
+                if (targetDisplay == null || State.lastSingleAppDisplay != target || inputManager == null)
                     return true;
 
                 // 获取原始坐标
@@ -144,37 +156,25 @@ public class PureBlackActivity extends AppCompatActivity {
 
                 MotionEventHidden motionEventHidden = Refine.unsafeCast(event);
                 motionEventHidden.setDisplayId(State.lastSingleAppDisplay);
-                ServiceUtils.getInputManager().injectInputEvent(event, 0);
+                inputManager.injectInputEvent(event, 0);
                 return true;
             }
             finish();
             return true;
         });
-       if (ShizukuUtils.hasPermission()) {
-           inputManager = ServiceUtils.getInputManager();
-           TouchpadActivity.setFocus(inputManager, State.lastSingleAppDisplay);
-           TouchpadAccessibilityService.startServiceByShizuku(this);
-           new Handler().postDelayed(() -> {
-               TouchpadActivity.setFocus(inputManager, State.lastSingleAppDisplay);
-           }, 500);
-       } else if(TouchpadAccessibilityService.getInstance() != null) {
-           TouchpadActivity.setFocus(null, State.lastSingleAppDisplay);
-           new Handler().postDelayed(() -> {
-               TouchpadActivity.setFocus(null, State.lastSingleAppDisplay);
-           }, 500);
-       } else if (TouchpadAccessibilityService.isAccessibilityServiceEnabled(this)) {
-           Intent serviceIntent = new Intent(this, TouchpadAccessibilityService.class);
-           this.startService(serviceIntent);
-           new Handler().postDelayed(() -> {
-               TouchpadActivity.setFocus(null, State.lastSingleAppDisplay);
-           }, 500);
-       }
+        if (hasShizukuPermission) inputManager = ServiceUtils.getInputManager();
+        TouchpadActivity.setFocus(inputManager, target);
+        view.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && target == State.lastSingleAppDisplay) {
+                TouchpadActivity.setFocus(inputManager, target);
+            }
+        }, 500);
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
-        State.isInPureBlackActivity = null;
+        if (State.isInPureBlackActivity == this) State.isInPureBlackActivity = null;
     }
 
     private boolean isExternalDevice(MotionEvent event) {
@@ -187,7 +187,7 @@ public class PureBlackActivity extends AppCompatActivity {
         }
         InputDevice device = InputDevice.getDevice(deviceId);
         if (device != null) {
-            if (device.isExternal()) {
+            if (com.connect_screen.mirror.InputDeviceCompat.isExternal(device)) {
                 externalDeviceIds.add(deviceId);
                 return true;
             }

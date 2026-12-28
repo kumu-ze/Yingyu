@@ -1,50 +1,32 @@
-# APK 编译输出 / APK Build Output
+# 映屿 3.0.4 验证记录
 
-## 输出位置 / Output Location
+本次使用 JDK 21、Gradle 8.7、Android SDK 35 和 Build Tools 35.0.0 构建，目标 API 为 34，版本代码为 304。[预发布页](https://github.com/kumu-ze/Yingyu/releases/tag/v3.0.4) 仅提供直连 APK 和校验文件。其余两个构建用于本地验证。
 
-由于网络限制无法从源代码编译，已提取预构建的 APK 到标准输出目录：
+## 安装包
 
-Due to network restrictions preventing source compilation, the pre-built APK has been extracted to the standard output directory:
+| 版本 | 文件大小（字节） | SHA-256 |
+| --- | ---: | --- |
+| 直连 `3.0.4-direct` | 8,731,001 | `1bc7902e083028012f320dc5666b41fa663e872e5e99f581d7001208592c6b48` |
+| DisplayLink | 28,777,092 | `862c9448465477c97e5071f5abc1bed0b0336df42c389710041b9d0127bbe8f4` |
+| 扩展 | 9,256,753 | `caf904ebc154f10f11ec71d7f9994e31028ba60bc7ea32d02109c6d4c3bb1e05` |
 
-### 镜像模式 APK / Mirror Mode APK
-- **路径 / Path**: `app-mirror/build/outputs/apk/debug/app-mirror-debug.apk`
-- **大小 / Size**: 69MB
-- **版本 / Version**: v2.0.0
-- **架构 / Architectures**: arm64-v8a, armeabi-v7a
+- 三个 APK 的签名校验均通过。直连版使用与本地 3.0.3 相同的调试证书，已关闭应用调试。自行构建的证书和校验值通常会不同。
+- 两种镜像包均未申请互联网和录音权限。扩展端保留局域网辅助页面和离线 Shizuku 安装包。
+- 直连和扩展包不含原生库，已通过 16 KB ZIP 对齐检查。带驱动版含 6 个 ARM 原生库和 4 份固件，库的 ELF 加载段仍按 4 KB 对齐，16 KB 页面设备可能不兼容。
+- [校验脚本](scripts/verify-apks.py) 检查了 DEX 中的维护者主页地址、旧关于页和串流功能残留，同时核对了 ZIP 完整性、签名、包名、标签、权限和资源清单。
 
-## 使用方法 / Usage
+## 自动测试
 
-### 安装 APK / Install APK
-```bash
-adb install app-mirror/build/outputs/apk/debug/app-mirror-debug.apk
-```
+| 版本 | 通过 | 失败或跳过 | Lint 错误 | Lint 警告 |
+| --- | ---: | ---: | ---: | ---: |
+| 直连 | 28 | 0 | 0 | 161 |
+| DisplayLink | 28 | 0 | 0 | 159 |
+| 扩展 | 12 | 0 | 0 | 157 |
 
-### 或者直接使用根目录的 APK / Or use the APK in root directory
-```bash
-adb install app-mirror-debug.apk
-```
+三种构建共执行 68 项测试，共享逻辑会重复计数。覆盖了显示策略、主屏电源恢复、延迟任务取消、拔线退出触控、设置持久化、导航和 GitHub 主页跳转。界面测试与首页预览使用 Robolectric API 35。
 
-## 从源代码编译 / Compile from Source
+## 设备验证边界
 
-如果在有网络访问的环境中，可以使用以下命令编译：
+**3.0.4 尚未做真机或实体外屏测试。** 此前在 Android 17 小米平板上，3.0.1 曾通过系统模拟副屏测试独立桌面、同屏切换、音量键唤醒和断开恢复。模拟副屏依附内屏，无法验证硬件息屏后实体显示器是否持续输出。3.0.3 曾在同一设备上覆盖安装。上述结果仅供回归测试参考。
 
-If you have network access, you can compile using:
-
-```bash
-# 初始化子模块 / Initialize submodules
-git submodule update --init --recursive
-
-# 编译 Debug 版本 / Compile Debug version
-./gradlew assembleDebug
-
-# 编译 Release 版本 / Compile Release version
-./gradlew assembleRelease
-```
-
-## 说明 / Notes
-
-- 预构建的 APK 从仓库根目录的 `app-mirror-v2.0.0.zip` 文件中提取（该文件已包含在仓库中）
-- Pre-built APK extracted from `app-mirror-v2.0.0.zip` in the repository root (this file is included in the repository)
-- 这是调试版本，包含调试符号
-- This is a debug build with debug symbols
-- MD5: 1ebd3f3e97ed049ec6ba568803deaf3f
+[构建与安装](APK编译说明.md) · [返回首页](README.md)

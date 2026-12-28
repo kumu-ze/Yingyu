@@ -17,3 +17,10 @@ local.properties
 *.keystore
 *.jks
 .vscode/
+!app-extend/src/main/assets/moe.shizuku.privileged.api_1049.apk
+!app-mirror/src/main/assets/moe.shizuku.privileged.api_1049.apk
+/app-mirror-v2.0.0.zip
+*.pem
+*.p12
+*.key
+/.release/

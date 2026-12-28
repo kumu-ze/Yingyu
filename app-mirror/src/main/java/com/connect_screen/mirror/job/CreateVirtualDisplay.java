@@ -1,32 +1,20 @@
 package com.connect_screen.mirror.job;
 
 import android.app.ActivityOptions;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
-import android.hardware.display.DisplayManagerGlobal;
-import android.hardware.display.IDisplayManager;
-import android.hardware.display.IVirtualDisplayCallback;
 import android.hardware.display.VirtualDisplay;
-import android.hardware.display.VirtualDisplayConfig;
-import android.media.projection.IMediaProjection;
-import android.media.projection.MediaProjection;
-import android.media.projection.MediaProjectionHidden;
-import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.RemoteException;
 import android.view.Display;
-import android.view.DisplayInfo;
 import android.view.IWindowManager;
 import android.view.Surface;
 
-import androidx.annotation.NonNull;
-
-
-import com.connect_screen.mirror.FloatingButtonService;
 import com.connect_screen.mirror.Pref;
 import com.connect_screen.mirror.PureBlackActivity;
 import com.connect_screen.mirror.State;
@@ -35,290 +23,200 @@ import com.connect_screen.mirror.shizuku.ServiceUtils;
 import com.connect_screen.mirror.shizuku.ShizukuUtils;
 import com.connect_screen.mirror.shizuku.SurfaceControl;
 
-import java.lang.reflect.Constructor;
 
-import dev.rikka.tools.refine.Refine;
 
 public class CreateVirtualDisplay {
 
-    // Internal fields copied from android.hardware.display.DisplayManager
-    private static final int VIRTUAL_DISPLAY_FLAG_PUBLIC = android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
-    private static final int VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY = android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
-    private static final int VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH = 1 << 6;
-    private static final int VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT = 1 << 7;
-    private static final int VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 << 8;
-    private static final int VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 << 9;
-    private static final int VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 << 10;
-    private static final int VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP = 1 << 11;
-    private static final int VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 << 12;
-    private static final int VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 << 13;
-    private static final int VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 << 14;
-    private static final int VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
-    public static boolean isCreating = false;
+    public static volatile boolean isCreating;
 
-    public static VirtualDisplay createVirtualDisplay(VirtualDisplayArgs virtualDisplayArgs, Surface surface) {
+    public static VirtualDisplay createVirtualDisplay(VirtualDisplayArgs args, Surface surface) {
+        if (args == null) throw new IllegalArgumentException("缺少副屏参数");
         isCreating = true;
         try {
-            if (ShizukuUtils.hasPermission()) {
-                try {
-                    VirtualDisplay virtualDisplay = createByShizuku(virtualDisplayArgs, surface, true, null);
-                    android.util.Log.i("CreateVirtualDisplay", "created virtual display: " + virtualDisplay.getDisplay().getDisplayId());
-                    powerOffScreen();
-                    return virtualDisplay;
-                } catch(Exception e) {
-                    VirtualDisplay virtualDisplay = createByShizuku(virtualDisplayArgs, surface, true, State.getMediaProjection());
-                    android.util.Log.i("CreateVirtualDisplay", "created virtual display: " + virtualDisplay.getDisplay().getDisplayId());
-                    powerOffScreen();
-                    return virtualDisplay;
-                }
-            } else {
-                new Handler(Looper.getMainLooper()).post(() -> {
-                   State.log("没有 shizuku 权限，无法单应用投屏");
-                });
-                return null;
-            }
+            VirtualDisplay display = com.connect_screen.shared.IndependentDisplay.create(
+                    State.getContext(), ShizukuUtils.hasPermission() ? ServiceUtils.getDisplayManager() : null,
+                    args.virtualDisplayName, args.width, args.height, args.dpi, args.refreshRate,
+                    args.rotatesWithContent, surface);
+            State.log("独立副屏已创建，ID " + display.getDisplay().getDisplayId());
+            return display;
         } finally {
             isCreating = false;
         }
     }
 
-    public static void powerOffScreen() {
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final AutoSleep AUTO = new AutoSleep();
+
+    private static int activeTarget() {
+        int target = State.lastSingleAppDisplay;
+        if (target <= 0) target = State.getMirrorVirtualDisplayId();
+        if (target <= 0) target = State.getDisplaylinkVirtualDisplayId();
+        if (target <= 0 && MirrorDisplayMonitor.nativeMirror) {
+            Display output = MirrorDisplayMonitor.output();
+            if (output != null) target = output.getDisplayId();
+        }
         Context context = State.getContext();
-        if (context == null) {
+        if (context == null || target <= 0) return -1;
+        DisplayManager dm = context.getSystemService(DisplayManager.class);
+        Display display = dm == null ? null : dm.getDisplay(target);
+        return display != null && display.isValid() ? target : -1;
+    }
+
+    public static void powerOffScreen() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(CreateVirtualDisplay::powerOffScreen);
             return;
         }
-        boolean autoScreenOff = Pref.getAutoScreenOff();
-        if (!autoScreenOff) {
-            return;
+        int target = activeTarget();
+        if (target <= 0 || !Pref.getAutoScreenOff()) return;
+        long request = AUTO.schedule(target);
+        if (State.userService == null && ShizukuUtils.hasPermission()
+                && !(State.lastSingleAppDisplay > 0 && Pref.getUseBlackImage())) {
+            State.bindUserService();
+            MAIN.postDelayed(() -> finishAutoSleep(request), 1800);
+        } else {
+            finishAutoSleep(request);
         }
-        doPowerOffScreen(context);
+    }
+
+    public static void onPowerServiceReady() {
+        MAIN.post(() -> {
+            if (AUTO.pending()) finishAutoSleep(AUTO.ticket());
+        });
+    }
+
+    private static void finishAutoSleep(long request) {
+        if (AUTO.consume(request, activeTarget(), Pref.getAutoScreenOff())) {
+            doPowerOffScreen(State.getContext());
+        }
     }
 
     public static void doPowerOffScreen(Context context) {
+        AUTO.cancel();
+        if (context == null || activeTarget() <= 0) {
+            State.log("外屏不可用，保留主屏画面");
+            return;
+        }
         if (State.floatingButtonService != null) {
             State.floatingButtonService.resetButtonVisibility();
         }
-        boolean singleApp = Pref.getSingleAppMode();
-        if (State.userService != null && !Pref.getUseBlackImage()) {
+        boolean independent = State.lastSingleAppDisplay > 0;
+        boolean blank = false;
+        if (State.userService != null && !(independent && Pref.getUseBlackImage())) {
             try {
-                State.userService.startListenVolumeKey();
-                if (!State.userService.setScreenPower(SurfaceControl.POWER_MODE_OFF)) {
-                    if (singleApp) {
-                        Intent intent = new Intent(context, PureBlackActivity.class);
-                        ActivityOptions options = ActivityOptions.makeBasic();
-                        context.startActivity(intent, options.toBundle());
-                    }
-                }
-            } catch (RemoteException e2) {
-                State.log("powerOffScreen failed: " + e2.getMessage());
+                blank = State.userService.blankInternalDisplay(CLIENT);
+            } catch (RemoteException | RuntimeException e) {
+                State.log("系统息屏失败，" + e.getMessage());
             }
-        } else if (singleApp) {
-            Intent intent = new Intent(context, PureBlackActivity.class);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            context.startActivity(intent, options.toBundle());
+        }
+        if (blank) {
+            State.log("内屏已息屏，按音量键恢复");
+        } else if (independent) {
+            State.log("使用低亮度黑屏，轻触主屏恢复");
+            startPureBlackActivity(context);
         } else {
-            State.log("镜像投屏时需要 shizuku 权限才能熄屏");
+            String hint = "镜像时需要 Shizuku 息屏，已保留主屏画面";
+            State.log(hint);
+            new Handler(Looper.getMainLooper()).post(() ->
+                    android.widget.Toast.makeText(context, hint, android.widget.Toast.LENGTH_SHORT).show());
         }
-        int targetDisplayId = -1;
-        if (singleApp) {
-            if (State.displaylinkState.getVirtualDisplay() != null) {
-                targetDisplayId = State.displaylinkState.getVirtualDisplay().getDisplay().getDisplayId();
-            } else if (State.mirrorVirtualDisplay != null) {
-                targetDisplayId = State.mirrorVirtualDisplay.getDisplay().getDisplayId();
-            }
-        }
-        if (targetDisplayId != -1) {
-            if (ShizukuUtils.hasPermission()) {
-                TouchpadActivity.setFocus(ServiceUtils.getInputManager(), targetDisplayId);
-            } else {
-                TouchpadActivity.setFocus(null, targetDisplayId);
-            }
+        if (independent) {
+            TouchpadActivity.setFocus(ShizukuUtils.hasPermission() ? ServiceUtils.getInputManager() : null,
+                    State.lastSingleAppDisplay);
         }
     }
 
-    private static VirtualDisplay createByMediaProjection(VirtualDisplayArgs virtualDisplayArgs, Surface surface) {
-        VirtualDisplay virtualDisplay = State.getMediaProjection().createVirtualDisplay(virtualDisplayArgs.virtualDisplayName,
-                virtualDisplayArgs.width, virtualDisplayArgs.height, virtualDisplayArgs.dpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC,
-                surface, null, null);
-        State.setMediaProjection(null);
-        return virtualDisplay;
-    }
+    private static final android.os.IBinder CLIENT = new android.os.Binder();
 
-    private static @NonNull VirtualDisplay createByShizuku(VirtualDisplayArgs virtualDisplayArgs, Surface surface, boolean ownContentOnly, MediaProjection mediaProjection) {
-        int virtualDisplayWidth = virtualDisplayArgs.width;
-        IDisplayManager displayManager = ServiceUtils.getDisplayManager();
-        int flags = getFlags(ownContentOnly, virtualDisplayArgs.rotatesWithContent);
-        VirtualDisplayConfig config = null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            config = new VirtualDisplayConfig.Builder(
-                    virtualDisplayArgs.virtualDisplayName,
-                    virtualDisplayWidth, virtualDisplayArgs.height, virtualDisplayArgs.dpi)
-                    .setSurface(surface)
-                    .setFlags(flags)
-                    .setRequestedRefreshRate(virtualDisplayArgs.refreshRate)
-                    .build();
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            config = new VirtualDisplayConfig.Builder(
-                    virtualDisplayArgs.virtualDisplayName,
-                    virtualDisplayWidth, virtualDisplayArgs.height, virtualDisplayArgs.dpi)
-                    .setSurface(surface)
-                    .setFlags(flags)
-                    .build();
-        } else {
-            // config = null
-        }
-        IVirtualDisplayCallback callback = new VirtualDisplayCallback();
-        IMediaProjection projection = null;
-        if (mediaProjection != null) {
-            MediaProjectionHidden mediaProjectionHidden = Refine.unsafeCast(mediaProjection);
-            projection = mediaProjectionHidden.getProjection();
-        }
-        int displayId = -1;
-        String packageName = "com.android.shell";
+    public static boolean wakeOnVolumeKey(int key) {
+        if (key != android.view.KeyEvent.KEYCODE_VOLUME_UP && key != android.view.KeyEvent.KEYCODE_VOLUME_DOWN) return false;
         try {
-            if (State.userService != null && State.userService.isRooted()) {
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    State.log("用 root 权限启动的 shizuku 可能无法单应用投屏，最好改成 adb 权限启动");
-                });
-            }
-        } catch (Throwable e) {
-            // ignore;
+            if (State.userService == null || !State.userService.isPanelBlank()) return false;
+            powerOnScreen();
+            return true;
+        } catch (RemoteException | RuntimeException failure) {
+            State.log("唤醒主屏失败，" + failure.getMessage());
+            return false;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            displayId = displayManager.createVirtualDisplay(config, callback, projection, packageName);
-        } else {
-            displayId = displayManager.createVirtualDisplay(callback, projection, packageName, virtualDisplayArgs.virtualDisplayName, virtualDisplayWidth, virtualDisplayArgs.height, virtualDisplayArgs.dpi, surface, flags, virtualDisplayArgs.virtualDisplayName);
-        }
-        DisplayInfo displayInfo = ServiceUtils.getDisplayManager().getDisplayInfo(displayId);
-        android.util.Log.i("CreateVirtualDisplay", "创建虚拟显示成功，displayId: " + displayId + ", uniqueId: " + displayInfo.uniqueId);
-        VirtualDisplay virtualDisplay = null;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            virtualDisplay = DisplayManagerGlobal.getInstance().createVirtualDisplayWrapper(config, callback, displayId);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            virtualDisplay = DisplayManagerGlobal.getInstance().createVirtualDisplayWrapper(config, null, callback, displayId);
-        } else {
-            try {
-                DisplayManagerGlobal displayManagerGlobal = DisplayManagerGlobal.getInstance();
-                Class<?> virtualDisplayClass = VirtualDisplay.class;
-                Constructor<?> constructor = virtualDisplayClass.getDeclaredConstructor(
-                        DisplayManagerGlobal.class,
-                        Display.class,
-                        IVirtualDisplayCallback.class,
-                        Surface.class
-                );
-                constructor.setAccessible(true);
-                Display display = displayManagerGlobal.getRealDisplay(displayId);
-                virtualDisplay = (VirtualDisplay) constructor.newInstance(
-                        displayManagerGlobal,
-                        display,
-                        callback,
-                        surface
-                );
-            } catch(Throwable e) {
-                throw new RuntimeException(e);
-            }
-        }
-        State.setMediaProjection(null);
-        return virtualDisplay;
-    }
-
-    public static int getFlags(boolean ownContentOnly, boolean rotatesWithContent) {
-        int flags = VIRTUAL_DISPLAY_FLAG_PUBLIC
-                | VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH;
-        //    | VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
-        if (ownContentOnly) {
-            flags |= VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
-        }
-        if (rotatesWithContent) {
-            flags |= VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT;
-        }
-        if (Build.VERSION.SDK_INT >= AndroidVersions.API_33_ANDROID_13) {
-            flags |= VIRTUAL_DISPLAY_FLAG_TRUSTED
-                    | VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
-                    | VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
-                    | VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED;
-            if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
-                flags |= VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
-                //    flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
-                //            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
-            }
-        }
-        return flags;
     }
 
     public static void powerOnScreen() {
-        if (State.floatingButtonService != null) {
-            State.floatingButtonService.resetButtonVisibility();
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            MAIN.post(CreateVirtualDisplay::powerOnScreen);
+            return;
         }
-        if (State.isInPureBlackActivity != null) {
-            State.isInPureBlackActivity.finish();
-        } else {
-            if (State.userService != null) {
-                try {
-                    State.userService.stopListenVolumeKey();
-                    State.userService.setScreenPower(SurfaceControl.POWER_MODE_NORMAL);
-                } catch (RemoteException e) {
-                    State.log("powerUpScreen failed: " + e.getMessage());
+        AUTO.cancel();
+        Activity black = State.isInPureBlackActivity;
+        if (black != null && !black.isFinishing()) black.runOnUiThread(black::finish);
+        if (State.userService != null) {
+            try {
+                if (!State.userService.setScreenPower(SurfaceControl.POWER_MODE_NORMAL)) {
+                    State.log("系统拒绝恢复主屏，请重试");
                 }
+            } catch (RemoteException | RuntimeException e) {
+                State.log("恢复主屏失败，" + e.getMessage());
             }
         }
+        if (State.floatingButtonService != null) State.floatingButtonService.resetButtonVisibility();
     }
 
-    private static boolean shouldChangeAspectRatio() {
-        if (!ShizukuUtils.hasPermission()) {
-            return false;
+    // Restore only a size that this projection actually applied. A user may already
+    // have a custom display size, or change it while a session is running.
+    private static Point originalSize;
+    private static Point projectedSize;
+    private static boolean wasDefaultSize;
+
+    public static synchronized void changeAspectRatio(int width, int height) {
+        if (width <= 0 || height <= 0 || !ShizukuUtils.hasPermission()
+                || !Pref.getAutoMatchAspectRatio() || projectedSize != null) return;
+        try {
+            IWindowManager wm = ServiceUtils.getWindowManager();
+            if (wm == null) return;
+            Point initial = new Point();
+            Point current = new Point();
+            wm.getInitialDisplaySize(Display.DEFAULT_DISPLAY, initial);
+            wm.getBaseDisplaySize(Display.DEFAULT_DISPLAY, current);
+            int shortSide = Math.min(current.x, current.y);
+            if (shortSide <= 0 || initial.x <= 0 || initial.y <= 0) return;
+            int longSide = Math.round(shortSide * ((float) Math.max(width, height) / Math.min(width, height)));
+            if (longSide < 1600) return;
+            Point wanted = current.x > current.y ? new Point(longSide, shortSide) : new Point(shortSide, longSide);
+            if (current.equals(wanted)) return;
+            wm.setForcedDisplaySize(Display.DEFAULT_DISPLAY, wanted.x, wanted.y);
+            originalSize = current;
+            wasDefaultSize = current.equals(initial);
+            projectedSize = wanted;
+        } catch (RuntimeException | LinkageError error) {
+            State.log("设置自动匹配比例失败，" + error.getMessage());
         }
-        boolean autoMatchAspectRatio = Pref.getAutoMatchAspectRatio();
-        if (!autoMatchAspectRatio) {
-            return false;
-        }
-        return true;
     }
 
-    public static void changeAspectRatio(int width, int height) {
-        if(!shouldChangeAspectRatio()) {
-            return;
+    public static synchronized void restoreAspectRatio() {
+        if (projectedSize == null || !ShizukuUtils.hasPermission()) return;
+        try {
+            IWindowManager wm = ServiceUtils.getWindowManager();
+            if (wm == null) return;
+            Point current = new Point();
+            wm.getBaseDisplaySize(Display.DEFAULT_DISPLAY, current);
+            if (projectedSize.equals(current)) {
+                if (wasDefaultSize) wm.clearForcedDisplaySize(Display.DEFAULT_DISPLAY);
+                else wm.setForcedDisplaySize(Display.DEFAULT_DISPLAY, originalSize.x, originalSize.y);
+            }
+            projectedSize = null;
+            originalSize = null;
+        } catch (RuntimeException | LinkageError error) {
+            State.log("恢复屏幕比例失败，" + error.getMessage());
         }
-        IWindowManager wm = ServiceUtils.getWindowManager();
-        Point baseSize = new Point();
-        wm.getInitialDisplaySize(Display.DEFAULT_DISPLAY, baseSize);
-        int internalWidth = Math.min(baseSize.x, baseSize.y);
-        int internalHeight = Math.max(baseSize.x, baseSize.y);
-        float externalWidth = Math.min(width, height);
-        float externalHeight = Math.max(width, height);
-        internalHeight = (int) (internalWidth * (externalHeight / externalWidth));
-        if (internalHeight < 1600) {
-            return;
-        }
-        ServiceUtils.getWindowManager().setForcedDisplaySize(Display.DEFAULT_DISPLAY, internalWidth, internalHeight);
     }
 
-    public static void restoreAspectRatio() {
-        if(!ShizukuUtils.hasPermission()) {
-            return;
-        }
-        if(!shouldChangeAspectRatio()) {
-            return;
-        }
-        IWindowManager wm = ServiceUtils.getWindowManager();
-        Point baseSize = new Point();
-        wm.getBaseDisplaySize(Display.DEFAULT_DISPLAY, baseSize);
-        Point initialSize = new Point();
-        wm.getInitialDisplaySize(Display.DEFAULT_DISPLAY, initialSize);
-        if (baseSize.y == initialSize.y) {
-            return;
-        }
-        wm.clearForcedDisplaySize(Display.DEFAULT_DISPLAY);
-        wm.setForcedDisplaySize(Display.DEFAULT_DISPLAY, initialSize.x, initialSize.y);
-    }
-
-    public static class VirtualDisplayCallback extends IVirtualDisplayCallback.Stub {
-        public void onPaused() {
-        }
-        public void onResumed() {
-        }
-        public void onStopped() {
+    private static void startPureBlackActivity(Context context) {
+        try {
+            Intent intent = new Intent(context, PureBlackActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY);
+            context.startActivity(intent, options.toBundle());
+        } catch (RuntimeException exception) {
+            State.log("启动纯黑屏失败: " + exception.getMessage());
         }
     }
 }

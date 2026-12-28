@@ -17,9 +17,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import java.util.List;
 
-import android.content.res.Resources;
-import android.content.res.Configuration;
-import android.util.DisplayMetrics;
 import android.widget.Toast;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -38,7 +35,10 @@ public class LauncherActivity extends AppCompatActivity {
     public static final String EXTRA_TARGET_DISPLAY_ID = "target_display_id";
     
     private AppListAdapter adapter;
+    private com.connect_screen.shared.ControlTarget target;
+    private int querySequence;
     private Button floatingButtonToggle;
+    private EditText searchBox;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,11 +47,20 @@ public class LauncherActivity extends AppCompatActivity {
         // 获取目标显示器ID
         int displayId = getIntent().getIntExtra(EXTRA_TARGET_DISPLAY_ID, Display.DEFAULT_DISPLAY);
         
-        getSupportActionBar().hide();
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().hide();
+        }
 
         setContentView(R.layout.activity_launcher);
+        findViewById(R.id.backButton).setOnClickListener(v -> finish());
+        target = new com.connect_screen.shared.ControlTarget(this, displayId);
 
         DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
+            Toast.makeText(this, "无法获取显示器服务", Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
         Display display = displayManager.getDisplay(displayId);
         if (display == null) {
             finish();
@@ -82,23 +91,15 @@ public class LauncherActivity extends AppCompatActivity {
             touchpadButton.setVisibility(View.VISIBLE);
         }
         touchpadButton.setOnClickListener(v -> {
-            TouchpadActivity.startTouchpad(this, displayId, false);
+            int actualId = State.bridgeDisplayId == displayId && State.getBridgeVirtualDisplayId() > 0
+                    ? State.getBridgeVirtualDisplayId() : displayId;
+            TouchpadActivity.startTouchpad(this, actualId, false);
         });
         
         RecyclerView recyclerView = findViewById(R.id.app_list);
-        recyclerView.setLayoutManager(new LinearLayoutManager(this));
-        
-        // 获取已安装的应用并过滤系统应用
+        recyclerView.setLayoutManager(new androidx.recyclerview.widget.GridLayoutManager(this,
+                getResources().getConfiguration().screenWidthDp >= 720 ? 2 : 1));
         PackageManager pm = getPackageManager();
-        List<ApplicationInfo> packages = new ArrayList<>();
-        try {
-            packages = pm.getInstalledApplications(PackageManager.GET_META_DATA);
-        } catch (SecurityException e) {
-            Toast.makeText(this, "需要 '查询所有应用' 权限", Toast.LENGTH_LONG).show();
-            State.log("查询应用列表失败: " + e);
-        }
-        
-        // 在获取应用列表之前添加菜单按钮逻辑
         ImageButton menuButton = findViewById(R.id.menu_button);
         menuButton.setOnClickListener(v -> showMenu(v));
         
@@ -106,12 +107,19 @@ public class LauncherActivity extends AppCompatActivity {
         boolean showAllApps = getSharedPreferences("app_preferences", MODE_PRIVATE)
             .getBoolean("show_all_apps", false);
             
-        List<ApplicationInfo> userApps = packages.stream()
-            .filter(app -> showAllApps || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0)
-            .collect(Collectors.toList());
+        List<ApplicationInfo> userApps = new ArrayList<>();
         
-        // 设置搜索框监听器
-        EditText searchBox = findViewById(R.id.search_box);
+        // 先准备适配器，再连接搜索监听，避免监听回调早于适配器初始化。
+        adapter = new AppListAdapter(
+            userApps,
+            pm,
+            displayId,
+            getSharedPreferences("app_preferences", MODE_PRIVATE)
+        );
+        recyclerView.setAdapter(adapter);
+
+        searchBox = findViewById(R.id.search_box);
+        reload(showAllApps);
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -122,38 +130,60 @@ public class LauncherActivity extends AppCompatActivity {
             @Override
             public void afterTextChanged(Editable s) {
                 adapter.filter(s.toString());
+                showEmpty();
             }
         });
-        
-        // 创建适配器时保存引用
-        adapter = new AppListAdapter(
-            userApps, 
-            pm, 
-            displayId,
-            getSharedPreferences("app_preferences", MODE_PRIVATE)
-        );
-        recyclerView.setAdapter(adapter);
-        
-        // 添加设置 DPI 的代码
-        Resources resources = getResources();
-        Configuration configuration = resources.getConfiguration();
-        DisplayMetrics displayMetrics = resources.getDisplayMetrics();
-        
-        displayMetrics.densityDpi = 320; 
-        configuration.densityDpi = 320;
-        
-        // 应用新的配置
-        resources.updateConfiguration(configuration, displayMetrics);
 
-        // 添加模拟熄屏按钮的点击监听器
-        findViewById(R.id.btn_screen_off).setOnClickListener(v -> {
-            Intent intent = new Intent(this, PureBlackActivity.class);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            startActivity(intent, options.toBundle());
+        Button sleep = findViewById(R.id.btn_screen_off);
+        sleep.setText(getSharedPreferences("settings", MODE_PRIVATE).getBoolean("use_real_screen_off", false)
+                ? "主屏息屏" : "低亮度黑屏");
+        sleep.setOnClickListener(v -> {
+            if (State.lastSingleAppDisplay <= 0) {
+                Toast.makeText(this, "请先在外屏打开应用", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            startActivity(new Intent(this, PureBlackActivity.class), ActivityOptions.makeBasic()
+                    .setLaunchDisplayId(Display.DEFAULT_DISPLAY).toBundle());
         });
     }
+
+    private void reload(boolean includeSystem) {
+        final int request = ++querySequence;
+        new Thread(() -> {
+            List<ApplicationInfo> apps = new ArrayList<>();
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            try {
+                for (android.content.pm.ResolveInfo result : getPackageManager().queryIntentActivities(intent, 0)) {
+                    ApplicationInfo app = result.activityInfo.applicationInfo;
+                    if (app == null || getPackageName().equals(app.packageName) || !seen.add(app.packageName)) continue;
+                    if (includeSystem || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0) apps.add(app);
+                }
+            } catch (RuntimeException failure) {
+                State.log("无法读取可启动应用，" + failure.getMessage());
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || request != querySequence) return;
+                adapter.updateAppList(apps);
+                adapter.filter(searchBox.getText().toString());
+                showEmpty();
+            });
+        }, "ExternalAppList").start();
+    }
+
+    private void showEmpty() {
+        findViewById(R.id.emptyApps).setVisibility(adapter.getItemCount() == 0 ? View.VISIBLE : View.GONE);
+    }
+
+    @Override protected void onDestroy() {
+        if (target != null) target.close();
+        super.onDestroy();
+    }
+
     private void updateFloatingBackButtonText(boolean isEnabled) {
-        floatingButtonToggle.setText(isEnabled ? "关悬浮" : "开悬浮");
+        if (floatingButtonToggle != null) {
+            floatingButtonToggle.setText(isEnabled ? "关闭悬浮键" : "开启悬浮键");
+        }
     }
     
     private void showMenu(View anchor) {
@@ -165,28 +195,14 @@ public class LauncherActivity extends AppCompatActivity {
                 
         popup.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
-                item.setChecked(!item.isChecked());
+                boolean showAllApps = !item.isChecked();
+                item.setChecked(showAllApps);
                 getSharedPreferences("app_preferences", MODE_PRIVATE)
                     .edit()
-                    .putBoolean("show_all_apps", item.isChecked())
+                    .putBoolean("show_all_apps", showAllApps)
                     .apply();
                     
-                // 重新加载应用列表
-                PackageManager pm = getPackageManager();
-                List<ApplicationInfo> packages = new ArrayList<>();
-                try {
-                    packages = pm.getInstalledApplications(PackageManager.GET_META_DATA);
-                } catch (SecurityException e) {
-                    Toast.makeText(this, "需要 '查询所有应用' 权限", Toast.LENGTH_LONG).show();
-                    State.log("查询应用列表失败: " + e);
-                    return true;
-                }
-                
-                List<ApplicationInfo> filteredApps = packages.stream()
-                    .filter(app -> item.isChecked() || (app.flags & ApplicationInfo.FLAG_SYSTEM) == 0)
-                    .collect(Collectors.toList());
-                    
-                adapter.updateAppList(filteredApps);
+                reload(showAllApps);
                 return true;
             }
             return false;
@@ -196,21 +212,9 @@ public class LauncherActivity extends AppCompatActivity {
     }
 
     public static void start(Context context, int displayId) {
-        PackageManager pm = context.getPackageManager();
-        List<ApplicationInfo> packages = new ArrayList<>();
-        try {
-            packages = pm.getInstalledApplications(PackageManager.GET_META_DATA);
-        } catch (SecurityException e) {
-            Toast.makeText(context, "需要 '查询所有应用' 权限", Toast.LENGTH_LONG).show();
-            State.log("查询应用列表失败: " + e);
+        if (context == null) {
             return;
         }
-
-        if (packages.size() <= 1) {
-            Toast.makeText(context, "无法获取应用列表，请检查权限", Toast.LENGTH_LONG).show();
-            return;
-        }
-
         Intent intent = new Intent(context, LauncherActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.putExtra(EXTRA_TARGET_DISPLAY_ID, displayId);

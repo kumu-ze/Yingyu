@@ -1,0 +1,25 @@
+<resources>
+    <color name="bg_primary">#0E131D</color>
+    <color name="bg_card">#1A2230</color>
+    <color name="bg_card_elevated">#222D42</color>
+    <color name="surface_subtle">#242F40</color>
+    <color name="text_primary">#EFF5FF</color>
+    <color name="text_secondary">#B4C0D3</color>
+    <color name="text_hint">#9AA8C1</color>
+    <color name="primary">#89BDFF</color>
+    <color name="primary_dark">#4259D9</color>
+    <color name="primary_light">#1C365A</color>
+    <color name="success">#78DDB5</color>
+    <color name="success_light">#183E36</color>
+    <color name="warning">#F4C575</color>
+    <color name="warning_light">#48371E</color>
+    <color name="danger">#F49BA8</color>
+    <color name="danger_light">#442833</color>
+    <color name="divider">#344059</color>
+    <color name="status_connected">#51F1CA</color>
+    <color name="status_disconnected">#BDDCFF</color>
+    <color name="hero_secondary">#DEEEFF</color>
+    <color name="on_primary">#14203B</color>
+    <color name="on_accent">#231724</color>
+    <bool name="light_system_bars">false</bool>
+</resources>

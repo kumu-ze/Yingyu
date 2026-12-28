@@ -132,9 +132,7 @@ public class TouchpadActivity extends AppCompatActivity {
                 context.startActivity(touchpadIntent);
                 return true;
             }
-            // 启动无障碍服务
-            Intent serviceIntent = new Intent(context, TouchpadAccessibilityService.class);
-            context.startService(serviceIntent);
+            // Android itself binds the accessibility service after the user enables it.
 
             // 延迟1秒后启动触控板
             new Handler().postDelayed(() -> {
@@ -151,6 +149,11 @@ public class TouchpadActivity extends AppCompatActivity {
             
         }
         return true;
+    }
+
+    @Override public boolean onKeyDown(int key, android.view.KeyEvent event) {
+        if (com.connect_screen.mirror.job.CreateVirtualDisplay.wakeOnVolumeKey(key)) return true;
+        return super.onKeyDown(key, event);
     }
 
     @Override
@@ -171,6 +174,8 @@ public class TouchpadActivity extends AppCompatActivity {
 
         // 获取目标显示器ID
         displayId = getIntent().getIntExtra("display_id", Display.DEFAULT_DISPLAY);
+        targetBinding = new com.connect_screen.shared.ControlTarget(this, displayId);
+        if (isFinishing()) return;
         
         if (ShizukuUtils.hasPermission()) {
             inputManager = ServiceUtils.getInputManager();
@@ -377,16 +382,7 @@ public class TouchpadActivity extends AppCompatActivity {
                 break;
         }
         
-        touchpadArea.setText(
-            "请在此区域触控\n" +
-            "• 单指滑动 - " + singleFingerAction + "\n" +
-            "• 单指轻触 - 点击\n" +
-            "• 多指手势 - 执行多指手势\n" +
-            "• 返回按钮 - 在目标屏幕上按返回\n" +
-            "• 主页按钮 - 再次打开列表中选择的应用\n" +
-            "• 月亮按钮 - 纯黑色屏幕省电\n" +
-            "• 如果蓝牙手柄等控制不了显示器，请尝试用月亮按钮让主屏熄屏，从而把输入焦点转移到显示器"
-        );
+        touchpadArea.setText("单指滑动  ·  " + singleFingerAction + "\n轻触点击  ·  多指滑动执行手势");
     }
 
     private void replayBufferedEvents() {
@@ -491,9 +487,7 @@ public class TouchpadActivity extends AppCompatActivity {
     }
 
     private void toggleDarkMode() {
-        Intent intent = new Intent(this, PureBlackActivity.class);
-        ActivityOptions options = ActivityOptions.makeBasic();
-        startActivity(intent, options.toBundle());
+        com.connect_screen.mirror.job.CreateVirtualDisplay.doPowerOffScreen(this);
     }
 
     public static void setFocus(IInputManager inputManager, int displayId) {
@@ -528,8 +522,11 @@ public class TouchpadActivity extends AppCompatActivity {
         }
     }
 
+    private com.connect_screen.shared.ControlTarget targetBinding;
+
     @Override
     protected void onDestroy() {
+        if (targetBinding != null) targetBinding.close();
         super.onDestroy();
         // 移除光标视图
         if (cursorView != null && cursorView.getWindowToken() != null) {

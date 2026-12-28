@@ -17,7 +17,7 @@ import android.os.IBinder;
 public class MediaProjectionService extends Service {
 
     public static Service instance;
-    public static boolean isStarting = false;
+    public static volatile boolean isStarting = false;
     private final IBinder binder = new LocalBinder();
     private static final int NOTIFICATION_ID = 1;
     private static final String CHANNEL_ID = "MediaProjectionServiceChannel";
@@ -43,15 +43,55 @@ public class MediaProjectionService extends Service {
         isStarting = false;
         if (intent != null && intent.hasExtra("data")) {
             MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            Intent data = intent.getParcelableExtra("data");
-            State.setMediaProjection(mediaProjectionManager.getMediaProjection(RESULT_OK, data));
-            State.getMediaProjection().registerCallback(new MediaProjection.Callback() {
-                @Override
-                public void onStop() {
-                    super.onStop();
-                    State.log("MediaProjection onStop 回调");
+            Intent data;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                data = intent.getParcelableExtra("data", Intent.class);
+            } else {
+                data = intent.getParcelableExtra("data");
+            }
+            if (mediaProjectionManager == null || data == null) {
+                State.log("MediaProjectionService 无法获取授权数据");
+                State.resumeJob();
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            MediaProjection projection;
+            try {
+                projection = mediaProjectionManager.getMediaProjection(RESULT_OK, data);
+            } catch (RuntimeException exception) {
+                State.log("MediaProjectionService 获取投屏授权失败: " + exception.getMessage());
+                State.resumeJob();
+                return START_NOT_STICKY;
+            }
+            final MediaProjection registeredProjection = projection;
+            State.setMediaProjection(registeredProjection);
+            if (projection == null) {
+                State.log("MediaProjectionService 获取投屏授权失败");
+                State.resumeJob();
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            try {
+                registeredProjection.registerCallback(new MediaProjection.Callback() {
+                    @Override
+                    public void onStop() {
+                        super.onStop();
+                        State.log("MediaProjection onStop 回调");
+                        State.clearMediaProjectionIfSame(registeredProjection);
+                    }
+                }, null);
+            } catch (RuntimeException exception) {
+                State.clearMediaProjectionIfSame(registeredProjection);
+                try {
+                    registeredProjection.stop();
+                } catch (RuntimeException ignored) {
+                    // The projection may already have been stopped by the system.
                 }
-            }, null);
+                State.log("MediaProjection 回调注册失败: " + exception.getMessage());
+                State.resumeJob();
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
             State.resumeJob();
         } else {
             MediaProjectionService.isStarting = false;
@@ -65,6 +105,7 @@ public class MediaProjectionService extends Service {
     public void onDestroy() {
         super.onDestroy();
         instance = null;
+        isStarting = false;
         State.log("MediaProjectionService onDestroy");
     }
 
@@ -81,16 +122,18 @@ public class MediaProjectionService extends Service {
                     NotificationManager.IMPORTANCE_DEFAULT
             );
             NotificationManager manager = getSystemService(NotificationManager.class);
-            manager.createNotificationChannel(serviceChannel);
+            if (manager != null) {
+                manager.createNotificationChannel(serviceChannel);
+            }
         }
     }
 
     private Notification createNotification() {
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Media Projection Service")
-                .setContentText("Running in the background")
-                .setSmallIcon(android.R.drawable.ic_notification_overlay)
+                .setContentTitle(getString(R.string.app_name))
+                .setContentText("正在向外接显示器共享画面")
+                .setSmallIcon(R.drawable.yingyu_notification)
                 .setPriority(Notification.PRIORITY_DEFAULT);
         return builder.build();
     }
-} 
+}

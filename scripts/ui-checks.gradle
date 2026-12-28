@@ -1,0 +1,31 @@
+// Optional JVM view-inflation tests. Do not add UI test dependencies to the APK.
+android {
+    sourceSets.test.java.srcDir rootProject.file('shared/src/uiTest/java')
+    sourceSets.test.java.srcDir 'src/uiTest/java'
+    testOptions.unitTests.includeAndroidResources = true
+}
+
+// The Refine ASM transform rewrites test dependencies. Load signed JCA provider jars
+// from their original Maven artifacts so the JVM can verify the signatures.
+configurations { uiProviders }
+
+dependencies {
+    uiProviders 'org.conscrypt:conscrypt-openjdk-uber:2.5.2'
+    uiProviders 'org.bouncycastle:bcprov-jdk18on:1.78.1'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+tasks.withType(Test).configureEach {
+    maxHeapSize = '1536m'
+    def testHome = new File(System.getenv('CONNECT_SCREEN_BUILD_ROOT') ?: rootProject.buildDir, 'ui-tests')
+    inputs.files(configurations.uiProviders)
+    doFirst {
+        testHome.mkdirs()
+        classpath = project.files(project.configurations.uiProviders) + classpath
+    }
+    systemProperty 'console.preview.dir', new File(testHome, 'previews/' + project.name + '/' + name).absolutePath
+    systemProperty 'user.home', testHome.absolutePath
+    systemProperty 'maven.repo.local', new File(testHome, 'maven').absolutePath
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperty 'robolectric.logging.enabled', 'true'
+}

@@ -4,9 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.IDisplayManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -25,11 +22,7 @@ import rikka.shizuku.SystemServiceHelper;
 
 public class UserService extends IUserService.Stub  {
     private Context context;
-    private boolean listenVolumeKey = false;
-    private Process listenVolumeKeyProcess;
-    private Thread volumeKeyThread;
-    private AudioRecord audioRecord;
-    private float[] buffer;
+    private final com.connect_screen.shared.VolumeWake volumeWake = new com.connect_screen.shared.VolumeWake();
 
     public UserService() {
         Ln.i("Start UserService without context: " + android.os.Process.myUid());
@@ -49,9 +42,6 @@ public class UserService extends IUserService.Stub  {
         Log.i("UserService", "destroy");
         stopListenVolumeKey();
         setScreenPower(SurfaceControl.POWER_MODE_NORMAL);
-        if (audioRecord != null) {
-            audioRecord.stop();
-        }
         System.exit(0);
     }
 
@@ -61,32 +51,34 @@ public class UserService extends IUserService.Stub  {
     }
 
     @Override
-    public String fetchLogs() throws RemoteException  {
+    public String fetchLogs() throws RemoteException {
+        // Only collect projection diagnostics. Do not export the system-wide log or write Downloads.
         try {
-            Process process = Runtime.getRuntime().exec("logcat -d -f /sdcard/Download/安卓屏连.log");
-            java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(process.getInputStream()));
-
-            StringBuilder output = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append("\n");
+            Process process = new ProcessBuilder("logcat", "-d", "-t", "600", "-s",
+                    "ConnectScreen:I", "PanelPower:I", "WiredDisplayService:W", "BridgeActivity:W",
+                    "MirrorActivity:W", "TouchscreenActivity:W").start();
+            try (java.io.BufferedReader log = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream()))) {
+                StringBuilder text = new StringBuilder();
+                String line;
+                while ((line = log.readLine()) != null) {
+                    text.append(line).append("\n");
+                    if (text.length() > 64000) text.delete(0, text.length() - 64000);
+                }
+                return text.toString();
+            } finally {
+                process.destroy();
             }
-
-            reader.close();
-            process.waitFor();
-
-            return output.toString();
-        } catch (Exception e) {
-            Log.e("UserService", "logcat -d failed", e);
-            throw new RemoteException("Failed to execute logcat -d: " + e.getMessage());
+        } catch (java.io.IOException failure) {
+            throw new RemoteException("无法读取投屏日志");
         }
     }
 
     @Override
     public String executeCommand(String command) throws RemoteException {
+        if (!"dumpsys input".equals(command)) throw new RemoteException("Unsupported input query");
         try {
-            Process process = Runtime.getRuntime().exec(command);
+            Process process = new ProcessBuilder("dumpsys", "input").redirectErrorStream(true).start();
             java.io.BufferedReader reader = new java.io.BufferedReader(
                     new java.io.InputStreamReader(process.getInputStream()));
 
@@ -106,65 +98,31 @@ public class UserService extends IUserService.Stub  {
         }
     }
 
-    public boolean setScreenPower(int powerMode) {
-        Log.i("UserService", "try to setScreenPower: " + powerMode);
-        if (Build.VERSION.SDK_INT >= 35 && powerMode == SurfaceControl.POWER_MODE_NORMAL) {
-            setScreenPowerViaNewApi(SurfaceControl.POWER_MODE_OFF);
-            setScreenPowerViaNewApi(SurfaceControl.POWER_MODE_NORMAL);
-        }
-        try {
-            IBinder displayToken = getDisplayToken();
-            if (displayToken == null) {
-                return false;
-            }
-            Ln.d("setDisplayPowerMode: " + displayToken + " " + powerMode);
-            boolean result = SurfaceControl.setDisplayPowerMode(displayToken, powerMode);
-            Ln.d("after setDisplayPowerMode: " + result);
-        } catch(Throwable e) {
-            Ln.e("setScreenPower failed", e);
-        }
+    private final com.connect_screen.shared.PanelPower panel =
+            new com.connect_screen.shared.PanelPower(blank -> {
+                IBinder token = getDisplayToken();
+                return token != null && SurfaceControl.setDisplayPowerMode(token,
+                        blank ? SurfaceControl.POWER_MODE_OFF : SurfaceControl.POWER_MODE_NORMAL);
+            }, volumeWake::stop);
+
+    @Override public synchronized boolean blankInternalDisplay(IBinder client) throws RemoteException {
+        if (!panel.blank(client)) return false;
+        startListenVolumeKey();
         return true;
     }
 
-    private boolean setScreenPowerViaNewApi(int powerMode) {
-        IDisplayManager displayManager = IDisplayManager.Stub.asInterface(SystemServiceHelper.getSystemService(Context.DISPLAY_SERVICE));
-        if (powerMode == SurfaceControl.POWER_MODE_OFF) {
-            try {
-                displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, false);
-                Log.i("UserService", "requestDisplayPower by bool false");
-            } catch(Throwable e) {
-                Log.e("UserService", "failed to power off screen", e);
-                try {
-                    displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, SurfaceControl.POWER_MODE_OFF);
-                    Log.i("UserService", "requestDisplayPower by int: " + powerMode);
-                } catch(Throwable e2) {
-                    Log.e("UserService", "failed to power off screen", e2);
-                    return false;
-                }
-            }
-        } else {
-            try {
-                displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, true);
-                Log.i("UserService", "requestDisplayPower by bool true");
-            } catch (Throwable e) {
-                Log.e("UserService", "failed to power up screen", e);
-                try {
-                    displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, SurfaceControl.POWER_MODE_NORMAL);
-                    Log.i("UserService", "requestDisplayPower by int: " + powerMode);
-                } catch(Throwable e2) {
-                    Log.e("UserService", "failed to power up screen", e2);
-                    return false;
-                }
-            }
-        }
+    @Override public synchronized boolean setScreenPower(int mode) {
+        if (mode != SurfaceControl.POWER_MODE_NORMAL) return false;
+        if (!panel.restore()) return false;
+        stopListenVolumeKey();
         return true;
     }
 
     private @Nullable IBinder getDisplayToken() {
         try {
             long[] physicalDisplayIds = DisplayControl.getPhysicalDisplayIds();
-            Ln.d("physicalDisplayIds count: " + physicalDisplayIds.length);
-            if (physicalDisplayIds.length > 0) {
+            if (physicalDisplayIds == null) return SurfaceControl.getBuiltInDisplay();
+            if (physicalDisplayIds.length == 1) {
                 return DisplayControl.getPhysicalDisplayToken(physicalDisplayIds[0]);
             }
             return SurfaceControl.getBuiltInDisplay();
@@ -179,162 +137,22 @@ public class UserService extends IUserService.Stub  {
         return null;
     }
 
-    public void startListenVolumeKey() throws RemoteException {
-        if (listenVolumeKey) {
-            return;
-        }
-        listenVolumeKey = true;
-        Thread thread = new Thread(() -> {
-            while(listenVolumeKey) {
-                try {
-                    Ln.i("Run getevent to detect volume key pressed");
-                    listenVolumeKeyProcess = Runtime.getRuntime().exec("getevent");
-                    java.io.BufferedReader reader = new java.io.BufferedReader(
-                            new java.io.InputStreamReader(listenVolumeKeyProcess.getInputStream()));
-                    while (listenVolumeKey) {
-                        String line = reader.readLine();
-                        if (line == null || !listenVolumeKey) {
-                            Ln.i("break out getevent");
-                            break;
-                        }
-                        if (!line.endsWith("0000 0000 00000000") &&
-                                (line.endsWith("0001 0072 00000001") || line.endsWith("0001 0073 00000001"))) {
-                            Ln.i("detected volume key, try to power on screen");
-                            setScreenPower(SurfaceControl.POWER_MODE_NORMAL);
-                            if (context != null) {
-                                Intent intent = new Intent("com.connect_screen.mirror.EXIT_PURE_BLACK");
-                                intent.setPackage("com.connect_screen.mirror");
-                                context.sendBroadcast(intent);
-                            } else {
-                                Ln.i("context is null, can not send EXIT_PURE_BLACK");
-                            }
-                        }
-                    }
-                    reader.close();
-                    if (listenVolumeKeyProcess != null) {
-                        listenVolumeKeyProcess.waitFor();
-                        if (android.os.Build.VERSION.SDK_INT >= 26) {
-                            listenVolumeKeyProcess.destroyForcibly();
-                        } else {
-                            listenVolumeKeyProcess.destroy();
-                        }
-                    }
-                } catch (Exception e) {
-                    Ln.e("Listen volume key failed", e);
-                }
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    break;
-                }
+    @Override public boolean isPanelBlank() {
+        return panel.isBlank();
+    }
+
+    private void startListenVolumeKey() {
+        volumeWake.start(() -> {
+            if (!setScreenPower(SurfaceControl.POWER_MODE_NORMAL)) return;
+            if (context != null) {
+                Intent exit = new Intent("com.connect_screen.mirror.EXIT_PURE_BLACK");
+                exit.setPackage("com.connect_screen.mirror");
+                context.sendBroadcast(exit);
             }
-            Ln.i("getevent thread end");
         });
-        volumeKeyThread = thread;
-        thread.start();
     }
 
-    public void stopListenVolumeKey() {
-        listenVolumeKey = false;
-        if (listenVolumeKeyProcess != null) {
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                listenVolumeKeyProcess.destroyForcibly();
-            } else {
-                listenVolumeKeyProcess.destroy();
-            }
-            listenVolumeKeyProcess = null;
-        }
-        if (volumeKeyThread != null) {
-            volumeKeyThread.interrupt();
-            volumeKeyThread = null;
-        }
-    }
-
-    @Override
-    public int createVirtualDisplay(Surface surface) throws RemoteException {
-        Ln.i("try to createVirtualDisplay");
-        try {
-            return DisplayManager.create().createNewVirtualDisplay("test", 1920, 1080, 160, surface, CreateVirtualDisplay.getFlags(true, true)).getDisplay().getDisplayId();
-        } catch (Throwable e) {
-            Ln.e("failed to create virtual display", e);
-        }
-        return 0;
-    }
-
-    @Override
-    public boolean isRooted() throws RemoteException {
-        return android.os.Process.myUid() == 0;
-    }
-
-    @Override
-    public int readAudio(float[] result) throws RemoteException {
-        try {
-            if (audioRecord == null) {
-                return 0;
-            }
-            return audioRecord.read(result, 0, result.length, AudioRecord.READ_BLOCKING);
-        } catch(Throwable e) {
-            Ln.e("failed to read audio", e);
-            return 0;
-        }
-    }
-
-    @Override
-    public boolean startRecordingAudio() throws RemoteException {
-        try {
-            if (audioRecord == null) {
-                Ln.d("before start recording");
-                audioRecord = createAudioRecord();
-                audioRecord.startRecording();
-                Ln.d("started recording");
-                return true;
-            } else {
-                return true;
-            }
-        } catch(Throwable e) {
-            Ln.e("failed to start recording audio", e);
-            return false;
-        }
-    }
-
-    @Override
-    public boolean stopRecordingAudio() throws RemoteException {
-        try {
-            if (audioRecord == null) {
-                return true;
-            } else {
-                audioRecord.stop();
-                audioRecord = null;
-                return true;
-            }
-        } catch(Throwable e) {
-            Ln.e("failed to stop recording audio", e);
-            return false;
-        }
-    }
-
-    @SuppressLint({"WrongConstant", "MissingPermission"})
-    private AudioRecord createAudioRecord() {
-        AudioRecord.Builder builder = new AudioRecord.Builder();
-        if (Build.VERSION.SDK_INT >= AndroidVersions.API_31_ANDROID_12) {
-            // On older APIs, Workarounds.fillAppInfo() must be called beforehand
-            builder.setContext(context);
-        }
-        builder.setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX);
-        int sampleRate = 48000; // 与您的Opus配置匹配
-        int channelConfig = AudioFormat.CHANNEL_IN_STEREO;
-        int audioEncoding = AudioFormat.ENCODING_PCM_FLOAT;
-        AudioFormat audioFormat = new AudioFormat.Builder()
-                .setEncoding(audioEncoding)
-                .setSampleRate(sampleRate)
-                .setChannelMask(channelConfig)
-                .build();
-        builder.setAudioFormat(audioFormat);
-        int minBufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioEncoding);
-        if (minBufferSize > 0) {
-            // This buffer size does not impact latency
-            builder.setBufferSizeInBytes(2 * minBufferSize);
-        }
-        return builder.build();
+    @Override public void stopListenVolumeKey() {
+        volumeWake.stop();
     }
 }

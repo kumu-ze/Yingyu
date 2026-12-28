@@ -3,7 +3,6 @@ package com.connect_screen.mirror;
 import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Handler;
 import android.provider.Settings;
 import android.util.SparseArray;
 import android.view.accessibility.AccessibilityEvent;
@@ -15,10 +14,7 @@ import java.util.List;
 
 import android.view.KeyEvent;
 
-import androidx.annotation.NonNull;
 
-import com.connect_screen.mirror.shizuku.PermissionManager;
-import com.connect_screen.mirror.shizuku.ShizukuUtils;
 
 public class TouchpadAccessibilityService extends AccessibilityService {
     private static TouchpadAccessibilityService instance;
@@ -35,78 +31,6 @@ public class TouchpadAccessibilityService extends AccessibilityService {
             return enabledServices.contains(serviceName);
         }
         return false;
-    }
-
-    public static void startServiceByShizuku(Context context) {
-        if (TouchpadAccessibilityService.getInstance() != null) {
-            return;
-        }
-        if (Pref.getDisableAccessibility()) {
-            return;
-        }
-        if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
-            String newService = BuildConfig.APPLICATION_ID + "/" + TouchpadAccessibilityService.class.getCanonicalName();
-            String existingServices = getExistingServices(context, newService);
-
-            String finalServices;
-            // 如果已有配置，则追加新服务；否则直接使用新服务
-            if (existingServices != null && !existingServices.isEmpty()) {
-                finalServices = existingServices + ":" + newService;
-            } else {
-                finalServices = newService;
-            }
-
-            // 更新无障碍服务配置
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, finalServices);
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "1");
-            Intent serviceIntent = new Intent(context, TouchpadAccessibilityService.class);
-            context.startService(serviceIntent);
-        }
-    }
-
-    public static void restartServiceByShizuku(Context context) {
-        if (Pref.getDisableAccessibility()) {
-            return;
-        }
-        if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
-            String newService = BuildConfig.APPLICATION_ID + "/" + TouchpadAccessibilityService.class.getCanonicalName();
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, getExistingServices(context, newService));
-            new Handler().postDelayed(() -> {
-                startServiceByShizuku(context);
-            }, 100);
-        }
-    }
-
-    private static @NonNull String getExistingServices(Context context, String newService) {
-        String existingServices = Settings.Secure.getString(context.getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if(existingServices == null) {
-            existingServices = "";
-        }
-        if (existingServices.contains(":" + newService)) {
-            existingServices = existingServices.replace(":" + newService, "");
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, existingServices);
-        } else if (existingServices.contains(newService + ":")) {
-            existingServices = existingServices.replace(newService + ":", "");
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, existingServices);
-        } else if (existingServices.contains(newService)) {
-            existingServices = "";
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, existingServices);
-        }
-        return existingServices;
-    }
-
-    public static void disableAll(Context context) {
-        if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "");
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "0");
-        }
     }
 
     @Override
@@ -174,6 +98,7 @@ public class TouchpadAccessibilityService extends AccessibilityService {
         List<AccessibilityWindowInfo> targetDisplayWindows = null;
         // 获取指定显示器上的窗口
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return false;
             targetDisplayWindows = getWindows();
         } else {
             SparseArray<List<AccessibilityWindowInfo>> windows = getWindowsOnAllDisplays();
@@ -190,7 +115,7 @@ public class TouchpadAccessibilityService extends AccessibilityService {
                 if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
                     continue;
                 }
-                if (window.getDisplayId() == displayId) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R || window.getDisplayId() == displayId) {
                     if (window.getLayer() > topLayer) {
                         topLayer = window.getLayer();
                         topWindow = window;
@@ -282,66 +207,5 @@ public class TouchpadAccessibilityService extends AccessibilityService {
             boolean backResult = performGlobalAction(GLOBAL_ACTION_BACK);
             android.util.Log.d("AccessibilityService", "执行返回操作: " + (backResult ? "成功" : "失败"));
         }
-    }
-
-    public static void grantPermissionByClick(Context context) {
-        if (TouchpadAccessibilityService.isAccessibilityServiceEnabled(context)) {
-            Intent serviceIntent = new Intent(context, TouchpadAccessibilityService.class);
-            context.startService(serviceIntent);
-        } else if (ShizukuUtils.hasPermission()) {
-            TouchpadAccessibilityService.startServiceByShizuku(context);
-        }
-        new Thread(() -> {
-            java.util.concurrent.atomic.AtomicBoolean granted = new java.util.concurrent.atomic.AtomicBoolean(false);
-            for (int i = 0; i < 5 && !granted.get(); i++) {
-                // 使用 Handler 在主线程执行
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                    if (TouchpadAccessibilityService.instance != null) {
-                        if (TouchpadAccessibilityService.instance.tryGrantPermissionByClick()) {
-                            granted.set(true);
-                        }
-                    }
-                });
-                try {
-                    Thread.sleep(1000);
-                } catch (InterruptedException e) {
-                    break;
-                }
-            }
-        }).start();
-    }
-
-    private boolean tryGrantPermissionByClick() {
-        android.util.Log.d("AccessibilityService", "无障碍尝试确认");
-        List<AccessibilityWindowInfo> windows = getWindows();
-        if (windows != null && !windows.isEmpty()) {
-            for (AccessibilityWindowInfo window : windows) {
-                android.util.Log.d("AccessibilityService", "正在检查窗口类型: " + window.getType());
-                AccessibilityNodeInfo root = window.getRoot();
-                if (root != null) {
-                    try {
-                        // 查找包含特定文本的可点击节点
-                        String[] targetTexts = {"立即开始", "允许", "确定", "开始", "确认", "共享屏幕","继续"};
-                        for (String text : targetTexts) {
-                            List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(text);
-                            for (AccessibilityNodeInfo node : nodes) {
-                                if (node.isClickable()) {
-                                    boolean clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                                    State.log("尝试点击按钮 '" + text + "': " + (clicked ? "成功" : "失败"));
-                                    node.recycle();
-                                    if (clicked) {
-                                        return true;
-                                    }
-                                }
-                                node.recycle();
-                            }
-                        }
-                    } finally {
-                        root.recycle();
-                    }
-                }
-            }
-        }
-        return false;
     }
 }

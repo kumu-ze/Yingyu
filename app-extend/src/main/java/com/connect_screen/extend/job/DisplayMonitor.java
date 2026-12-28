@@ -10,6 +10,7 @@ import android.media.AudioManager;
 import android.media.IAudioService;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.Display;
 
@@ -22,47 +23,76 @@ import java.util.List;
 
 public class DisplayMonitor {
     private static boolean registered = false;
-    public static void init(DisplayManager displayManager) {
-        if (registered) {
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+
+    public static synchronized void init(DisplayManager displayManager) {
+        if (displayManager == null) {
             return;
         }
-        registered = true;
-        for (Display display : displayManager.getDisplays()) {
-            handleNewDisplay(display);
-        }
-        displayManager.registerDisplayListener(new DisplayManager.DisplayListener() {
-            @Override
-            public void onDisplayAdded(int displayId) {
-                State.log("新增显示器，displayId: " + displayId);
-                Display display = displayManager.getDisplay(displayId);
-                if (display != null) {
+        try {
+            Display[] displays = displayManager.getDisplays();
+            if (displays != null) {
+                for (Display display : displays) {
                     handleNewDisplay(display);
                 }
             }
-
-            @Override
-            public void onDisplayRemoved(int displayId) {
-                State.log("移除显示器，displayId: " + displayId);
-                if (State.floatingButtonService != null) {
-                    State.floatingButtonService.onDisplayRemoved(displayId);
+        } catch (RuntimeException exception) {
+            State.log("读取显示器列表失败: " + exception.getMessage());
+        }
+        if (registered) {
+            return;
+        }
+        try {
+            displayManager.registerDisplayListener(new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                    State.log("新增显示器，displayId: " + displayId);
+                    Display display = displayManager.getDisplay(displayId);
+                    if (display != null) {
+                        handleNewDisplay(display);
+                    }
                 }
-            }
 
-            @Override
-            public void onDisplayChanged(int displayId) {
-                // 显示器状态变化时的处理
-                if (State.floatingButtonService != null) {
-                    State.floatingButtonService.onDisplayChanged(displayId);
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                    State.log("移除显示器，displayId: " + displayId);
+                    if (displayId == State.bridgeDisplayId) {
+                        com.connect_screen.extend.BridgeActivity.stopVirtualDisplay();
+                    }
+                    if (displayId == State.lastSingleAppDisplay) {
+                        State.lastSingleAppDisplay = 0;
+                        if (State.isInPureBlackActivity != null) State.isInPureBlackActivity.finish();
+                    }
+                    if (State.floatingButtonService != null) {
+                        State.floatingButtonService.onDisplayRemoved(displayId);
+                    }
                 }
-            }
-        }, null);
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    // 显示器状态变化时的处理
+                    if (State.floatingButtonService != null) {
+                        State.floatingButtonService.onDisplayChanged(displayId);
+                    }
+                }
+            }, null);
+            registered = true;
+        } catch (RuntimeException exception) {
+            State.log("注册显示器监听失败: " + exception.getMessage());
+        }
     }
 
     private static void handleNewDisplay(Display display) {
-        if (display.getDisplayId() == Display.DEFAULT_DISPLAY) {
+        if (display == null) {
             return;
         }
-        Context context = State.currentActivity.get();
+        if (display.getDisplayId() == Display.DEFAULT_DISPLAY || !display.isValid()
+                || display.getDisplayId() == State.getBridgeVirtualDisplayId()
+                || (display.getFlags() & Display.FLAG_PRIVATE) != 0
+                || "独立副屏".equals(display.getName()) || CreateVirtualDisplay.isCreating) {
+            return;
+        }
+        Context context = State.getCurrentActivity();
         if (context == null) {
             return;
         }
@@ -71,7 +101,7 @@ public class DisplayMonitor {
     }
 
     private static void handleDisableUsbAudio(Context context) {
-        if (!ShizukuUtils.hasPermission()) {
+        if (context == null || !ShizukuUtils.hasPermission()) {
             return;
         }
         boolean isDisabled = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -79,54 +109,99 @@ public class DisplayMonitor {
         if (!isDisabled) {
             return;
         }
-        IAudioService audioManager = ServiceUtils.getAudioManager();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            List<AudioDeviceAttributes> devices = audioManager.getDevicesForAttributes(new AudioAttributes.Builder().build());
-            for (AudioDeviceAttributes device : devices) {
-                if (device.getType() == AudioDeviceInfo.TYPE_HDMI) {
-                    try {
-                        audioManager.setWiredDeviceConnectionState(device, 0, "com.android.shell");
-                        State.log("禁用音频输出设备：" + device);
-                    } catch(Throwable e) {
-                        State.log("禁用音频输出设备失败: " + e);
+        IAudioService audioService = ServiceUtils.getAudioManager();
+        if (audioService == null) {
+            State.log("无法连接音频服务，跳过禁用 USB 音频");
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                List<AudioDeviceAttributes> devices = audioService.getDevicesForAttributes(
+                        new AudioAttributes.Builder().build());
+                if (devices == null) {
+                    return;
+                }
+                for (AudioDeviceAttributes device : devices) {
+                    if (device != null && device.getType() == AudioDeviceInfo.TYPE_HDMI) {
+                        try {
+                            audioService.setWiredDeviceConnectionState(device, 0, "com.android.shell");
+                            State.log("禁用音频输出设备：" + device);
+                        } catch (Throwable e) {
+                            State.log("禁用音频输出设备失败: " + e);
+                        }
+                    }
+                }
+            } else {
+                AudioManager audioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                if (audioManager == null) {
+                    return;
+                }
+                AudioDeviceInfo[] devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+                if (devices == null) {
+                    return;
+                }
+                for (AudioDeviceInfo device : devices) {
+                    if (device == null) {
+                        continue;
+                    }
+                    String address = getAudioDeviceAddress(device);
+                    if (address == null) continue;
+                    if (device.getType() == AudioDeviceInfo.TYPE_HDMI) {
+                        try {
+                            audioService.setWiredDeviceConnectionState(device.getType(), 0,
+                                    address, "", "com.android.shell");
+                            State.log("禁用音频输出设备：" + device.getType() + ", " + device.getProductName());
+                        } catch (Throwable e) {
+                            State.log("禁用音频输出设备失败: " + e);
+                        }
+                    } else if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        try {
+                            audioService.setWiredDeviceConnectionState(device.getType(), 1,
+                                    address, "", "com.android.shell");
+                            State.log("启用音频输出设备：" + device.getType() + ", " + device.getProductName());
+                        } catch (Throwable e) {
+                            State.log("启用音频输出设备失败: " + e);
+                        }
                     }
                 }
             }
-        } else {
-            AudioManager audioManager2 = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            for (AudioDeviceInfo device : audioManager2.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-                if (device.getType() == AudioDeviceInfo.TYPE_HDMI) {
-                    try {
-                        audioManager.setWiredDeviceConnectionState(device.getType(), 0, device.getAddress(), "", "com.android.shell");
-                        State.log("禁用音频输出设备：" + device.getType() + ", " + device.getProductName());
-                    } catch(Throwable e) {
-                        State.log("禁用音频输出设备失败: " + e);
-                    }
-                } else if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                    try {
-                        audioManager.setWiredDeviceConnectionState(device.getType(), 1, device.getAddress(), "", "com.android.shell");
-                        State.log("启用音频输出设备：" + device.getType() + ", " + device.getProductName());
-                    } catch(Throwable e) {
-                        State.log("启用音频输出设备失败: " + e);
-                    }
-                }
-            }
+        } catch (Throwable e) {
+            State.log("读取音频输出设备失败: " + e);
         }
     }
 
+    private static String getAudioDeviceAddress(AudioDeviceInfo device) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) return device.getAddress();
+        try {
+            return (String) AudioDeviceInfo.class.getMethod("getAddress").invoke(device);
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            State.log("系统不支持读取此音频设备地址，跳过自动切换");
+            return null;
+        }
+    }
     private static void handleAutoOpenLastApp(Context context, Display display) {
+        if (context == null || display == null) {
+            return;
+        }
+        final int displayId = display.getDisplayId();
+        final String displayName = display.getName();
         SharedPreferences appPreferences = context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE);
-        boolean autoBridge = appPreferences.getBoolean("AUTO_BRIDGE_" + display.getName(), false);
-        if (ShizukuUtils.hasPermission() && (autoBridge || display.getDisplayId() == State.bridgeDisplayId)) {
+        boolean autoBridge = appPreferences.getBoolean("AUTO_BRIDGE_" + displayName, false);
+        if (displayId == State.bridgeDisplayId) return;
+        if (ShizukuUtils.hasPermission() && autoBridge) {
             BridgePref.load(context);
-            new Handler().postDelayed(() -> {
+            MAIN_HANDLER.postDelayed(() -> {
+                Display currentDisplay = getDisplay(context, displayId);
+                if (currentDisplay == null) {
+                    return;
+                }
                 DisplayMetrics metrics = new DisplayMetrics();
-                display.getMetrics(metrics);
-                State.startNewJob(new ProjectViaBridge(display, new VirtualDisplayArgs("桥接屏幕", display.getWidth(), display.getHeight(), (int) display.getRefreshRate(), metrics.densityDpi, BridgePref.rotatesWithContent)));
+                currentDisplay.getMetrics(metrics);
+                State.startNewJob(new ProjectViaBridge(currentDisplay, new VirtualDisplayArgs("桥接屏幕", currentDisplay.getWidth(), currentDisplay.getHeight(), (int) currentDisplay.getRefreshRate(), metrics.densityDpi, BridgePref.rotatesWithContent)));
             }, 500);
             return;
         }
-        boolean autoOpen = appPreferences.getBoolean("AUTO_OPEN_LAST_APP_" + display.getName(), false);
+        boolean autoOpen = appPreferences.getBoolean("AUTO_OPEN_LAST_APP_" + displayName, false);
         if (!autoOpen) {
             return;
         }
@@ -134,9 +209,17 @@ public class DisplayMonitor {
         if (lastPackageName == null) {
             return;
         }
-        State.log("尝试自动打开显示器 " + display.getName() + " 上投屏的应用 " + lastPackageName);
-        new Handler().postDelayed(() -> {
-            ServiceUtils.launchPackage(context, lastPackageName, display.getDisplayId());
+        State.log("尝试自动打开显示器 " + displayName + " 上投屏的应用 " + lastPackageName);
+        MAIN_HANDLER.postDelayed(() -> {
+            if (getDisplay(context, displayId) != null) {
+                ServiceUtils.launchPackage(context, lastPackageName, displayId);
+            }
         }, 500);
+    }
+
+    private static Display getDisplay(Context context, int displayId) {
+        DisplayManager displayManager =
+                (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        return displayManager == null ? null : displayManager.getDisplay(displayId);
     }
 }

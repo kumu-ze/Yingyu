@@ -11,21 +11,24 @@ import com.connect_screen.extend.TouchpadAccessibilityService;
 
 public class ExitAll {
     public static void execute(Context context) {
+        ProjectViaBridge.closePresentation();
         if (State.mediaProjectionInUse != null) {
             State.mediaProjectionInUse.stop();
             State.mediaProjectionInUse = null;
         }
         State.setMediaProjection(null);
-        // 停止 MediaProjectionService
-        context.stopService(new Intent(context, MediaProjectionService.class));
+        if (context != null) {
+            // 停止 MediaProjectionService
+            context.stopService(new Intent(context, MediaProjectionService.class));
 
-        // 停止 FloatingButtonService
-        context.stopService(new Intent(context, FloatingButtonService.class));
+            // 停止 FloatingButtonService
+            context.stopService(new Intent(context, FloatingButtonService.class));
 
-        // 停止 TouchpadAccessibilityService
-        Intent touchpadIntent = new Intent(context, TouchpadAccessibilityService.class);
-        touchpadIntent.setAction(TouchpadAccessibilityService.class.getName());
-        context.stopService(touchpadIntent);
+            // 停止 TouchpadAccessibilityService
+            Intent touchpadIntent = new Intent(context, TouchpadAccessibilityService.class);
+            touchpadIntent.setAction(TouchpadAccessibilityService.class.getName());
+            context.stopService(touchpadIntent);
+        }
 
         if (BridgeActivity.getInstance() != null) {
             BridgeActivity.getInstance().finish();
@@ -38,7 +41,9 @@ public class ExitAll {
             State.mirrorVirtualDisplay.release();
             State.mirrorVirtualDisplay = null;
         }
-        State.currentActivity.get().finish();
+        if (State.getCurrentActivity() != null) {
+            State.getCurrentActivity().finish();
+        }
         
         // 退出应用进程
         android.os.Process.killProcess(android.os.Process.myPid());

@@ -3,9 +3,11 @@ package com.connect_screen.mirror;
 import static android.opengl.GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.media.projection.MediaProjection;
+import com.connect_screen.mirror.job.MirrorDisplayMonitor;
+import com.connect_screen.shared.ControlTarget;
 import android.graphics.SurfaceTexture;
 import android.hardware.display.DisplayManager;
 import android.hardware.input.IInputManager;
@@ -15,7 +17,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
 import android.view.MotionEventHidden;
@@ -32,11 +33,8 @@ import android.view.Window;
 import android.view.WindowManager;
 
 import com.connect_screen.mirror.job.CreateVirtualDisplay;
-import com.connect_screen.mirror.job.ExitAll;
 import com.connect_screen.mirror.job.ExternalTextureRenderer;
-import com.connect_screen.mirror.job.InputRouting;
 import com.connect_screen.mirror.job.LandscapeAutoScaler;
-import com.connect_screen.mirror.job.VirtualDisplayArgs;
 import com.connect_screen.mirror.shizuku.ServiceUtils;
 import com.connect_screen.mirror.shizuku.ShizukuUtils;
 
@@ -66,15 +64,26 @@ public class MirrorActivity extends AppCompatActivity {
     private boolean autoRotate;
     private boolean autoScale;
     private OrientationChangeCallback orientationChangeCallback;
-    private boolean singleAppMode;
-    private int singleAppDpi;
+    private MediaProjection owner;
+    private ControlTarget output;
+    private volatile int surfaceGeneration;
 
-    public static void stopVirtualDisplay() {
-        if (State.mirrorVirtualDisplay == null) {
-            return;
-        }
-        State.mirrorVirtualDisplay.release();
-        State.mirrorVirtualDisplay = null;
+    private boolean ownsSession() {
+        return instance == this && owner != null && owner == State.mediaProjectionInUse
+                && !isFinishing() && !isDestroyed();
+    }
+
+    private boolean useLandscape() {
+        return !autoRotate || getApplicationContext().getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void failProjection(int generation, Throwable failure) {
+        runOnUiThread(() -> {
+            if (generation != surfaceGeneration || !ownsSession()) return;
+            MirrorDisplayMonitor.endSession();
+            State.showErrorStatus("镜像已停止，" + failure.getMessage());
+        });
     }
 
     public static MirrorActivity getInstance() {
@@ -92,18 +101,18 @@ public class MirrorActivity extends AppCompatActivity {
 
         @Override
         public void onDisplayChanged(int displayId) {
-            if (displayId == Display.DEFAULT_DISPLAY) {
-                boolean isLandscape = SunshineService.instance.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-                Surface targetSurface = isLandscape ? landscapeInputSurface : portraitInputSurface;
-
-                if (State.mirrorVirtualDisplay != null) {
-                    if (isLandscape) {
-                        State.mirrorVirtualDisplay.resize(surfaceView.getWidth(), surfaceView.getHeight(), 160);
-                    } else {
-                        State.mirrorVirtualDisplay.resize(surfaceView.getHeight(), surfaceView.getWidth(), 160);
-                    }
-                    State.mirrorVirtualDisplay.setSurface(targetSurface);
-                }
+            if (displayId != Display.DEFAULT_DISPLAY || !ownsSession()
+                    || State.mirrorVirtualDisplay == null) return;
+            boolean landscape = useLandscape();
+            Surface target = landscape ? landscapeInputSurface : portraitInputSurface;
+            if (target == null || !target.isValid() || surfaceView.getWidth() < 1
+                    || surfaceView.getHeight() < 1) return;
+            try {
+                State.mirrorVirtualDisplay.resize(landscape ? surfaceView.getWidth() : surfaceView.getHeight(),
+                        landscape ? surfaceView.getHeight() : surfaceView.getWidth(), 160);
+                State.mirrorVirtualDisplay.setSurface(target);
+            } catch (RuntimeException failure) {
+                failProjection(surfaceGeneration, failure);
             }
         }
     }
@@ -111,6 +120,11 @@ public class MirrorActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        owner = State.mediaProjectionInUse;
+        if (owner == null) {
+            finish();
+            return;
+        }
         instance = this;
 
         // 读取设置
@@ -137,159 +151,139 @@ public class MirrorActivity extends AppCompatActivity {
 
         surfaceView = new SurfaceView(this);
         DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            int targetDisplayId = this.getDisplay().getDisplayId();
-            displayManager.registerDisplayListener(new DisplayManager.DisplayListener() {
-                @Override
-                public void onDisplayAdded(int i) {
-
-                }
-
-                @Override
-                public void onDisplayRemoved(int i) {
-                    if (i == targetDisplayId) {
-                        MirrorActivity.this.finish();
-                    }
-                }
-
-                @Override
-                public void onDisplayChanged(int i) {
-
-                }
-            }, null);
-        }
+        output = new ControlTarget(this, getWindowManager().getDefaultDisplay().getDisplayId());
+        if (isFinishing()) return;
         // 只在autoRotate为true时注册屏幕方向变化监听
         if (autoRotate) {
             orientationChangeCallback = new OrientationChangeCallback();
-            displayManager.registerDisplayListener(orientationChangeCallback, renderHandler);
+            displayManager.registerDisplayListener(orientationChangeCallback, null);
         }
 
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
-                // 获取手机主屏的完整显示信息
-                DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-                DisplayMetrics displayMetrics = new DisplayMetrics();
-                Display display = displayManager.getDisplay(0);
-                display.getRealMetrics(displayMetrics); // 使用getRealMetrics获取包含系统装饰(如状态栏、导航栏)的真实尺寸
-                int defaultDisplayWidth = displayMetrics.widthPixels; // 获取实际屏幕宽度
-                int defaultDisplayHeight = displayMetrics.heightPixels; // 获取实际屏幕高度
-                if (defaultDisplayHeight < defaultDisplayWidth) {
-                    // 如果主屏幕是横屏,交换宽高
-                    int temp = defaultDisplayWidth;
-                    defaultDisplayWidth = defaultDisplayHeight;
-                    defaultDisplayHeight = temp;
+                if (!ownsSession()) return;
+                int generation = ++surfaceGeneration;
+                if (renderThread == null) {
+                    renderThread = new HandlerThread("MirrorActivityRenderThread");
+                    renderThread.start();
+                    renderHandler = new Handler(renderThread.getLooper());
+                }
+                renderHandler.post(() -> {
+                    if (generation != surfaceGeneration) return;
+                    try {
+                        initializeRenderer();
+                        runOnUiThread(() -> attachMirror(generation));
+                    } catch (RuntimeException | LinkageError error) {
+                        failProjection(generation, error);
+                    }
+                });
+            }
+
+            private void initializeRenderer() {
+                // 初始化 EGL
+                eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+                if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
+                    throw new RuntimeException("无法获取 EGL 显示连接");
                 }
 
-                // 记录屏幕尺寸信息到日志
-                Log.d("MirrorActivity", "主屏幕实际尺寸: " + defaultDisplayWidth + " x " + defaultDisplayHeight);
-                Log.d("MirrorActivity", "外接显示器尺寸: " + surfaceView.getWidth() + " x " + surfaceView.getHeight());
+                int[] version = new int[2];
+                if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+                    throw new RuntimeException("无法初始化 EGL");
+                }
 
-                // 创建专用的渲染线程
-                renderThread = new HandlerThread("MirrorActivityRenderThread");
-                renderThread.start();
-                renderHandler = new Handler(renderThread.getLooper());
+                // 配置 EGL
+                int[] configAttribs = {
+                        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                        EGL14.EGL_RED_SIZE, 8,
+                        EGL14.EGL_GREEN_SIZE, 8,
+                        EGL14.EGL_BLUE_SIZE, 8,
+                        EGL14.EGL_ALPHA_SIZE, 8,
+                        EGL14.EGL_NONE
+                };
 
-                // 在渲染线程中初始化OpenGL
-                renderHandler.post(() -> {
-                    // 初始化 EGL
-                    eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
-                    if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
-                        throw new RuntimeException("无法获取 EGL 显示连接");
-                    }
+                EGLConfig[] configs = new EGLConfig[1];
+                int[] numConfigs = new int[1];
+                if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+                        || numConfigs[0] < 1) throw new IllegalStateException("找不到可用的图形配置");
+                eglConfig = configs[0];
 
-                    int[] version = new int[2];
-                    if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
-                        throw new RuntimeException("无法初始化 EGL");
-                    }
+                // 创建 EGL 上下文
+                int[] contextAttribs = {
+                        EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+                        EGL14.EGL_NONE
+                };
+                eglContext = EGL14.eglCreateContext(eglDisplay, eglConfig, EGL14.EGL_NO_CONTEXT, contextAttribs, 0);
 
-                    // 配置 EGL
-                    int[] configAttribs = {
-                            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                            EGL14.EGL_RED_SIZE, 8,
-                            EGL14.EGL_GREEN_SIZE, 8,
-                            EGL14.EGL_BLUE_SIZE, 8,
-                            EGL14.EGL_ALPHA_SIZE, 8,
-                            EGL14.EGL_NONE
-                    };
+                // 创建 EGL Surface
+                eglOutputSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig,
+                        surfaceView.getHolder().getSurface(), null, 0);
 
-                    EGLConfig[] configs = new EGLConfig[1];
-                    int[] numConfigs = new int[1];
-                    EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0);
-                    eglConfig = configs[0];
+                // 设置当前 EGL 环境
+                if (eglContext == EGL14.EGL_NO_CONTEXT || eglOutputSurface == EGL14.EGL_NO_SURFACE
+                        || !EGL14.eglMakeCurrent(eglDisplay, eglOutputSurface, eglOutputSurface, eglContext)) {
+                    throw new IllegalStateException("无法连接外屏渲染表面");
+                }
+                GLES20.glViewport(0, 0, surfaceView.getWidth(), surfaceView.getHeight());
 
-                    // 创建 EGL 上下文
-                    int[] contextAttribs = {
-                            EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
-                            EGL14.EGL_NONE
-                    };
-                    eglContext = EGL14.eglCreateContext(eglDisplay, eglConfig, EGL14.EGL_NO_CONTEXT, contextAttribs, 0);
+                // 一次性创建两个输入纹理
+                int[] textures = new int[2];
+                GLES20.glGenTextures(2, textures, 0);
+                portraitInputTextureId = textures[0];
+                landscapeInputTextureId = textures[1];
 
-                    // 创建 EGL Surface
-                    eglOutputSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig,
-                            surfaceView.getHolder().getSurface(), null, 0);
+                portraitRenderer = new PortraitRenderer(portraitInputTextureId, eglDisplay, eglOutputSurface);
+                landscapeRenderer = new LandscapeRenderer(landscapeInputTextureId, eglDisplay, eglOutputSurface,
+                        surfaceView.getWidth(), surfaceView.getHeight(), autoScale);
 
-                    // 设置当前 EGL 环境
-                    EGL14.eglMakeCurrent(eglDisplay, eglOutputSurface, eglOutputSurface, eglContext);
-                    GLES20.glViewport(0, 0, surfaceView.getWidth(), surfaceView.getHeight());
+                GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, portraitInputTextureId);
 
-                    // 一次性创建两个输入纹理
-                    int[] textures = new int[2];
-                    GLES20.glGenTextures(2, textures, 0);
-                    portraitInputTextureId = textures[0];
-                    landscapeInputTextureId = textures[1];
+                // 设置纹理参数
+                GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
+                GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
 
-                    portraitRenderer = new PortraitRenderer(portraitInputTextureId, eglDisplay, eglOutputSurface);
-                    landscapeRenderer = new LandscapeRenderer(landscapeInputTextureId, eglDisplay, eglOutputSurface,
-                            surfaceView.getWidth(), surfaceView.getHeight(), autoScale);
+                GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, landscapeInputTextureId);
+                GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
+                GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+                GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+                GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
 
-                    GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, portraitInputTextureId);
+                // 创建SurfaceTexture和Surface
+                portraitInputSurfaceTexture = new SurfaceTexture(portraitInputTextureId);
+                portraitInputSurfaceTexture.setDefaultBufferSize(surfaceView.getHeight(), surfaceView.getWidth());
+                portraitInputSurfaceTexture.setOnFrameAvailableListener(portraitRenderer);
+                portraitInputSurface = new Surface(portraitInputSurfaceTexture);
 
-                    // 设置纹理参数
-                    GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
-                    GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-                    GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-                    GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+                landscapeInputSurfaceTexture = new SurfaceTexture(landscapeInputTextureId);
+                landscapeInputSurfaceTexture.setDefaultBufferSize(surfaceView.getWidth(), surfaceView.getHeight());
+                landscapeInputSurfaceTexture.setOnFrameAvailableListener(landscapeRenderer);
+                landscapeInputSurface = new Surface(landscapeInputSurfaceTexture);
+            }
 
-                    GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, landscapeInputTextureId);
-                    GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST);
-                    GLES20.glTexParameterf(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-                    GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-                    GLES20.glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-
-                    // 创建SurfaceTexture和Surface
-                    portraitInputSurfaceTexture = new SurfaceTexture(portraitInputTextureId);
-                    portraitInputSurfaceTexture.setDefaultBufferSize(surfaceView.getHeight(), surfaceView.getWidth());
-                    portraitInputSurfaceTexture.setOnFrameAvailableListener(portraitRenderer);
-                    portraitInputSurface = new Surface(portraitInputSurfaceTexture);
-
-                    landscapeInputSurfaceTexture = new SurfaceTexture(landscapeInputTextureId);
-                    landscapeInputSurfaceTexture.setDefaultBufferSize(surfaceView.getWidth(), surfaceView.getHeight());
-                    landscapeInputSurfaceTexture.setOnFrameAvailableListener(landscapeRenderer);
-                    landscapeInputSurface = new Surface(landscapeInputSurfaceTexture);
-
-                    // 使用inputSurface创建虚拟显示器
-                    if (State.mirrorVirtualDisplay == null && State.getMediaProjection() != null) {
-                        stopVirtualDisplay();
-                        boolean isLandscape = SunshineService.instance.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-                        if (!autoRotate) {
-                            isLandscape = true;
-                        }
+            private void attachMirror(int generation) {
+                if (!ownsSession() || generation != surfaceGeneration) return;
+                try {
+                    if (State.mirrorVirtualDisplay == null) {
+                        boolean isLandscape = useLandscape();
                         Surface targetSurface = isLandscape ? landscapeInputSurface : portraitInputSurface;
-                        State.mirrorVirtualDisplay = State.getMediaProjection().createVirtualDisplay("Mirror",
+                        State.mirrorVirtualDisplay = owner.createVirtualDisplay("Mirror",
                                 isLandscape ? surfaceView.getWidth() : surfaceView.getHeight(),
                                 isLandscape ? surfaceView.getHeight() : surfaceView.getWidth(), 160,
                                 DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC,
                                 targetSurface, null, renderHandler);
+                        if (State.mirrorVirtualDisplay == null) throw new IllegalStateException("无法创建镜像显示器");
                         State.setMediaProjection(null);
+                        State.refreshMainActivity();
                         FloatingButtonService.startForMirror();
                         CreateVirtualDisplay.changeAspectRatio(surfaceView.getWidth(), surfaceView.getHeight());
 
-                        IInputManager inputManager = ServiceUtils.getInputManager();
+                        IInputManager inputManager = ShizukuUtils.hasPermission() ? ServiceUtils.getInputManager() : null;
                         // 修改触摸监听器
                         surfaceView.setOnTouchListener((v, event) -> {
                             Display targetDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
-                            if (targetDisplay == null)
+                            if (targetDisplay == null || inputManager == null || !ownsSession())
                                 return true;
 
                             // 获取原始坐标
@@ -329,21 +323,24 @@ public class MirrorActivity extends AppCompatActivity {
                             // 设置整后的坐标
                             event.setLocation(mappedX, mappedY);
 
-                            MotionEventHidden motionEventHidden = Refine.unsafeCast(event);
-                            motionEventHidden.setDisplayId(Display.DEFAULT_DISPLAY);
-                            TouchpadActivity.setFocus(inputManager, 0);
-                            inputManager.injectInputEvent(event, 0);
+                            try {
+                                MotionEventHidden motionEventHidden = Refine.unsafeCast(event);
+                                motionEventHidden.setDisplayId(Display.DEFAULT_DISPLAY);
+                                TouchpadActivity.setFocus(inputManager, 0);
+                                inputManager.injectInputEvent(event, 0);
+                            } catch (RuntimeException | LinkageError error) {
+                                v.setOnTouchListener(null);
+                                State.log("镜像触控不可用，" + error.getMessage());
+                            }
                             return true;
                         });
                         CreateVirtualDisplay.powerOffScreen();
-                    } else if (State.mirrorVirtualDisplay != null) {
-                        boolean isLandscape = SunshineService.instance.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-                        Surface targetSurface = isLandscape ? landscapeInputSurface : portraitInputSurface;
-
-                        State.mirrorVirtualDisplay.setSurface(targetSurface);
+                    } else {
+                        State.mirrorVirtualDisplay.setSurface(useLandscape() ? landscapeInputSurface : portraitInputSurface);
                     }
-
-                });
+                } catch (RuntimeException | LinkageError failure) {
+                    failProjection(generation, failure);
+                }
             }
 
             @Override
@@ -353,10 +350,19 @@ public class MirrorActivity extends AppCompatActivity {
 
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
+                ++surfaceGeneration;
+                if (renderHandler == null) return;
                 renderHandler.post(() -> {
+                    if (portraitInputSurface != null) portraitInputSurface.release();
+                    if (landscapeInputSurface != null) landscapeInputSurface.release();
+                    if (portraitInputSurfaceTexture != null) portraitInputSurfaceTexture.release();
+                    if (landscapeInputSurfaceTexture != null) landscapeInputSurfaceTexture.release();
+                    portraitInputSurface = landscapeInputSurface = null;
+                    portraitInputSurfaceTexture = landscapeInputSurfaceTexture = null;
                     // 清理OpenGL资源
                     if (portraitRenderer != null) {
                         portraitRenderer.release();
+                        portraitRenderer = null;
                     }
                     if (portraitInputTextureId != -1) {
                         int[] textures = new int[] { portraitInputTextureId };
@@ -366,6 +372,7 @@ public class MirrorActivity extends AppCompatActivity {
 
                     if (landscapeRenderer != null) {
                         landscapeRenderer.release();
+                        landscapeRenderer = null;
                     }
                     if (landscapeInputTextureId != -1) {
                         int[] textures = new int[] { landscapeInputTextureId };
@@ -374,13 +381,13 @@ public class MirrorActivity extends AppCompatActivity {
                     }
 
                     // 原有的清理代码
-                    if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                    if (eglDisplay != null && eglDisplay != EGL14.EGL_NO_DISPLAY) {
                         EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE,
                                 EGL14.EGL_NO_CONTEXT);
-                        if (eglOutputSurface != EGL14.EGL_NO_SURFACE) {
+                        if (eglOutputSurface != null && eglOutputSurface != EGL14.EGL_NO_SURFACE) {
                             EGL14.eglDestroySurface(eglDisplay, eglOutputSurface);
                         }
-                        if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                        if (eglContext != null && eglContext != EGL14.EGL_NO_CONTEXT) {
                             EGL14.eglDestroyContext(eglDisplay, eglContext);
                         }
                         EGL14.eglTerminate(eglDisplay);
@@ -389,28 +396,6 @@ public class MirrorActivity extends AppCompatActivity {
                     eglContext = EGL14.EGL_NO_CONTEXT;
                     eglOutputSurface = EGL14.EGL_NO_SURFACE;
                 });
-
-                // 清理线程
-                if (renderThread != null) {
-                    renderThread.quitSafely();
-                    renderThread = null;
-                }
-                if (portraitInputSurface != null) {
-                    portraitInputSurface.release();
-                    portraitInputSurface = null;
-                }
-                if (portraitInputSurfaceTexture != null) {
-                    portraitInputSurfaceTexture.release();
-                    portraitInputSurfaceTexture = null;
-                }
-                if (landscapeInputSurface != null) {
-                    landscapeInputSurface.release();
-                    landscapeInputSurface = null;
-                }
-                if (landscapeInputSurfaceTexture != null) {
-                    landscapeInputSurfaceTexture.release();
-                    landscapeInputSurfaceTexture = null;
-                }
             }
         });
 
@@ -420,14 +405,19 @@ public class MirrorActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        CreateVirtualDisplay.restoreAspectRatio();
-        CreateVirtualDisplay.powerOnScreen();
-        instance = null;
+        if (output != null) output.close();
+        if (instance == this) {
+            instance = null;
+            if (owner != null && owner == State.mediaProjectionInUse && !isChangingConfigurations()) {
+                MirrorDisplayMonitor.endSession();
+            }
+        }
         if (orientationChangeCallback != null) {
             DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
             displayManager.unregisterDisplayListener(orientationChangeCallback);
         }
+        super.onDestroy();
+        if (renderThread != null) renderThread.quitSafely();
         State.log("MirrorActivity destroyed");
     }
 
@@ -450,6 +440,7 @@ public class MirrorActivity extends AppCompatActivity {
 
         @Override
         public void onFrameAvailable(SurfaceTexture surfaceTexture) {
+            if (surfaceTexture.isReleased()) return;
             surfaceTexture.updateTexImage();
             externalTextureRenderer.renderFrame(portraitMvpMatrix);
             EGL14.eglSwapBuffers(eglDisplay, eglOutputSurface);
@@ -503,6 +494,7 @@ public class MirrorActivity extends AppCompatActivity {
         }
 
         public void onFrameAvailable(SurfaceTexture surfaceTexture) {
+            if (surfaceTexture.isReleased()) return;
             surfaceTexture.updateTexImage();
             externalTextureRenderer.renderFrame(landscapeAutoScaler.landscapeMvpMatrix);
             EGL14.eglSwapBuffers(eglDisplay, eglOutputSurface);

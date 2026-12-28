@@ -1,0 +1,33 @@
+<resources>
+    <color name="purple_200">#FFB8C7C5</color>
+    <color name="purple_500">#4259D9</color>
+    <color name="purple_700">#FF0B5F59</color>
+    <color name="teal_200">#FF8ED8CF</color>
+    <color name="teal_700">#4259D9</color>
+    <color name="black">#FF172326</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="blue">#4259D9</color>
+    <color name="bg_primary">#F0F3F8</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="bg_card_elevated">#FFFFFF</color>
+    <color name="surface_subtle">#F0F4F9</color>
+    <color name="text_primary">#142038</color>
+    <color name="text_secondary">#58667B</color>
+    <color name="text_hint">#687890</color>
+    <color name="primary">#1062DB</color>
+    <color name="primary_dark">#104CAB</color>
+    <color name="primary_light">#E6F0FF</color>
+    <color name="success">#147D61</color>
+    <color name="success_light">#DEF5EB</color>
+    <color name="warning">#916014</color>
+    <color name="warning_light">#FFF3D6</color>
+    <color name="danger">#B93E4B</color>
+    <color name="danger_light">#FDE9EC</color>
+    <color name="divider">#DFE6F0</color>
+    <color name="status_connected">#51F1CA</color>
+    <color name="status_disconnected">#BDDCFF</color>
+    <color name="hero_secondary">#DEEEFF</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="on_accent">#FFFFFF</color>
+    <bool name="light_system_bars">true</bool>
+</resources>

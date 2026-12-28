@@ -9,6 +9,7 @@ import android.graphics.PixelFormat;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.Gravity;
@@ -40,8 +41,19 @@ public class FloatingButtonService extends Service {
     private long lastClickTime = 0;
 
     public static boolean startFloating(Context context, int displayId, boolean dryRun) {
+        if (context == null || displayId < 0) {
+            State.log("无法启动悬浮按钮：上下文或显示器无效");
+            return false;
+        }
         // 检查悬浮窗权限
-        if (!Settings.canDrawOverlays(context)) {
+        boolean canDrawOverlays;
+        try {
+            canDrawOverlays = Settings.canDrawOverlays(context);
+        } catch (RuntimeException exception) {
+            State.log("检查悬浮窗权限失败: " + exception.getMessage());
+            return false;
+        }
+        if (!canDrawOverlays) {
             if (dryRun) {
                 return false;
             }
@@ -50,7 +62,7 @@ public class FloatingButtonService extends Service {
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + context.getPackageName())
             );
-            context.startActivity(intent);
+            launchSettings(context, intent);
             return false;
         }
 
@@ -65,7 +77,7 @@ public class FloatingButtonService extends Service {
         if (!TouchpadAccessibilityService.isAccessibilityServiceEnabled(context)) {
             if (!dryRun) {
                 Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                context.startActivity(intent);
+                launchSettings(context, intent);
             }
             return false;
         }
@@ -78,17 +90,32 @@ public class FloatingButtonService extends Service {
         context.startService(serviceIntent);
 
         // 延迟1秒后启动触控板
-        new Handler().postDelayed(() -> {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (TouchpadAccessibilityService.getInstance() == null) {
                 Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                context.startActivity(intent);
+                launchSettings(context, intent);
             } else {
                 Intent serviceIntent2 = new Intent(context, FloatingButtonService.class);
                 serviceIntent2.putExtra("display_id", displayId);
-                context.startService(serviceIntent2);
+                try {
+                    context.startService(serviceIntent2);
+                } catch (RuntimeException exception) {
+                    State.log("启动悬浮按钮服务失败: " + exception.getMessage());
+                }
             }
         }, 1000);
         return true;
+    }
+
+    private static void launchSettings(Context context, Intent intent) {
+        if (!(context instanceof android.app.Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        try {
+            context.startActivity(intent);
+        } catch (RuntimeException exception) {
+            State.log("打开系统设置失败: " + exception.getMessage());
+        }
     }
 
     @Override
@@ -98,17 +125,21 @@ public class FloatingButtonService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        State.floatingButtonService = this;
-        if (intent != null) {
-            displayId = intent.getIntExtra("display_id", -1);
-            if (displayId != -1) {
-                if (floatingView != null) {
-                    this.onDestroy();
-                }
-                createFloatingButton();
-            }
+        if (intent == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
-        return START_STICKY;
+        int requestedDisplayId = intent.getIntExtra("display_id", -1);
+        if (requestedDisplayId < 0) {
+            State.log("悬浮按钮服务收到无效的显示器 ID");
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        clearFloatingView();
+        displayId = requestedDisplayId;
+        State.floatingButtonService = this;
+        createFloatingButton();
+        return START_NOT_STICKY;
     }
 
     public void onDisplayRemoved(int displayId) {
@@ -122,7 +153,7 @@ public class FloatingButtonService extends Service {
     }
 
     private void createFloatingButton() {
-        handler = new android.os.Handler();
+        handler = new Handler(Looper.getMainLooper());
         fadeOutRunnable = new Runnable() {
             @Override
             public void run() {
@@ -130,8 +161,29 @@ public class FloatingButtonService extends Service {
             }
         };
 
-        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        floatingView = LayoutInflater.from(this).inflate(R.layout.floating_back_button, null);
+        DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
+            State.log("无法获取显示器服务，悬浮按钮启动失败");
+            stopSelf();
+            return;
+        }
+        Display display = displayManager.getDisplay(displayId);
+        if (display == null) {
+            State.log("目标显示器不存在，悬浮按钮启动失败");
+            stopSelf();
+            return;
+        }
+
+        Context displayContext = createDisplayContext(display);
+        WindowManager targetWindowManager =
+                (WindowManager) displayContext.getSystemService(Context.WINDOW_SERVICE);
+        if (targetWindowManager == null) {
+            State.log("无法获取目标显示器窗口服务，悬浮按钮启动失败");
+            stopSelf();
+            return;
+        }
+        windowManager = targetWindowManager;
+        floatingView = LayoutInflater.from(displayContext).inflate(R.layout.floating_back_button, null);
         ImageView backButton = floatingView.findViewById(R.id.floating_back_image);
         backButton.setImageResource(R.drawable.ic_back);
 
@@ -161,22 +213,11 @@ public class FloatingButtonService extends Service {
             params.y = 0;
         }
 
-        // 获取目标显示器的 WindowManager
-        DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-        Display display = displayManager.getDisplay(displayId);
-        if (display == null) {
-            stopSelf();
-            return;
-        }
-
-        // 使用正确的显示器上下文建 WindowManager
-        Context displayContext = createDisplayContext(display);
-        windowManager = (WindowManager) displayContext.getSystemService(Context.WINDOW_SERVICE);
-
         try {
             windowManager.addView(floatingView, params);
         } catch (Exception e) {
             State.log("添加悬浮窗失败: " + e.getMessage());
+            floatingView = null;
             stopSelf();
             return;
         }
@@ -197,7 +238,13 @@ public class FloatingButtonService extends Service {
                 case MotionEvent.ACTION_MOVE:
                     params.x = (int) (initialX + (event.getRawX() - initialTouchX));
                     params.y = (int) (initialY + (event.getRawY() - initialTouchY));
-                    windowManager.updateViewLayout(floatingView, params);
+                    try {
+                        if (windowManager != null && floatingView != null) {
+                            windowManager.updateViewLayout(floatingView, params);
+                        }
+                    } catch (RuntimeException exception) {
+                        State.log("更新悬浮按钮位置失败: " + exception.getMessage());
+                    }
                     return true;
 
                 case MotionEvent.ACTION_UP:
@@ -233,11 +280,17 @@ public class FloatingButtonService extends Service {
     }
 
     private void startFadeOutTimer() {
+        if (handler == null || fadeOutRunnable == null) {
+            return;
+        }
         handler.removeCallbacks(fadeOutRunnable);
         handler.postDelayed(fadeOutRunnable, FADE_DELAY);
     }
 
     private void fadeOutButton() {
+        if (floatingView == null) {
+            return;
+        }
         floatingView.animate()
                 .alpha(0.0f)
                 .setDuration(500)
@@ -251,6 +304,9 @@ public class FloatingButtonService extends Service {
     }
 
     private void resetButtonVisibility() {
+        if (handler == null || floatingView == null) {
+            return;
+        }
         handler.removeCallbacks(fadeOutRunnable);
         floatingView.animate()
                 .alpha(1.0f)
@@ -267,15 +323,30 @@ public class FloatingButtonService extends Service {
 
     @Override
     public void onDestroy() {
-        if (handler != null) {
+        clearFloatingView();
+        super.onDestroy();
+        if (State.floatingButtonService == this) {
+            State.floatingButtonService = null;
+        }
+    }
+
+    private void clearFloatingView() {
+        if (handler != null && fadeOutRunnable != null) {
             handler.removeCallbacks(fadeOutRunnable);
         }
-        super.onDestroy();
         if (floatingView != null && windowManager != null) {
-            windowManager.removeView(floatingView);
-            floatingView = null;
+            floatingView.animate().cancel();
+            try {
+                windowManager.removeView(floatingView);
+            } catch (RuntimeException exception) {
+                State.log("移除悬浮按钮失败: " + exception.getMessage());
+            }
         }
-        State.floatingButtonService = null;
+        floatingView = null;
+        handler = null;
+        fadeOutRunnable = null;
+        windowManager = null;
+        isReady = true;
     }
 
     public void onDisplayChanged(int displayId) {

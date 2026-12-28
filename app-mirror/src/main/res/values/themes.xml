@@ -8,72 +8,55 @@
     </style>
 
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">#1A73E8</item>
-        <item name="colorPrimaryDark">#1558B0</item>
-        <item name="colorAccent">#4CAF50</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryDark">@color/primary_dark</item>
+        <item name="colorAccent">@color/primary</item>
         <item name="android:windowBackground">@color/bg_primary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:buttonStyle">@style/Widget.App.Button.Secondary</item>
+        <item name="buttonStyle">@style/Widget.App.Button.Secondary</item>
     </style>
 
     <!-- 主界面专用主题（带状态栏透明） -->
     <style name="AppTheme.Main">
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">#F5F5F5</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/bg_primary</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
     </style>
 
     <!-- 现代化按钮样式 -->
-    <style name="Widget.App.Button.Primary" parent="Widget.AppCompat.Button">
+    <style name="Widget.App.Button.Base" parent="Widget.AppCompat.Button">
+        <item name="android:textSize">14sp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="backgroundTint">@null</item>
+    </style>
+
+    <style name="Widget.App.Button.Primary" parent="Widget.App.Button.Base">
         <item name="android:background">@drawable/btn_primary_bg</item>
-        <item name="android:textColor">#FFFFFF</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
-        <item name="android:paddingTop">10dp</item>
-        <item name="android:paddingBottom">10dp</item>
-        <item name="android:minHeight">44dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/on_accent</item>
     </style>
 
-    <style name="Widget.App.Button.Secondary" parent="Widget.AppCompat.Button">
+    <style name="Widget.App.Button.Secondary" parent="Widget.App.Button.Base">
         <item name="android:background">@drawable/btn_secondary_bg</item>
-        <item name="android:textColor">#1A73E8</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
-        <item name="android:paddingTop">10dp</item>
-        <item name="android:paddingBottom">10dp</item>
-        <item name="android:minHeight">44dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/primary</item>
     </style>
 
-    <style name="Widget.App.Button.Danger" parent="Widget.AppCompat.Button">
+    <style name="Widget.App.Button.Danger" parent="Widget.App.Button.Base">
         <item name="android:background">@drawable/btn_danger_bg</item>
-        <item name="android:textColor">#FFFFFF</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
-        <item name="android:paddingTop">10dp</item>
-        <item name="android:paddingBottom">10dp</item>
-        <item name="android:minHeight">44dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/on_accent</item>
     </style>
 
-    <style name="Widget.App.Button.Warning" parent="Widget.AppCompat.Button">
+    <style name="Widget.App.Button.Warning" parent="Widget.App.Button.Base">
         <item name="android:background">@drawable/btn_warning_bg</item>
-        <item name="android:textColor">#FFFFFF</item>
-        <item name="android:textSize">14sp</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
-        <item name="android:paddingTop">10dp</item>
-        <item name="android:paddingBottom">10dp</item>
-        <item name="android:minHeight">44dp</item>
-        <item name="android:textAllCaps">false</item>
-        <item name="android:stateListAnimator">@null</item>
+        <item name="android:textColor">@color/on_accent</item>
     </style>
-</resources> 
+</resources>

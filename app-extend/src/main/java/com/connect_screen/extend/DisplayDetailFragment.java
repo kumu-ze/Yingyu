@@ -2,6 +2,7 @@ package com.connect_screen.extend;
 
 import static android.content.Context.MODE_PRIVATE;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -21,7 +22,7 @@ import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -35,7 +36,38 @@ import com.connect_screen.extend.dialog.BridgeDialog;
 import com.connect_screen.extend.dialog.DpiDialog;
 import com.connect_screen.extend.shizuku.WindowingMode;
 
-public class DisplayDetailFragment extends Fragment {
+public class DisplayDetailFragment extends Fragment implements DisplayManager.DisplayListener {
+    @Override public void onStart() {
+        super.onStart();
+        if (display == null) return;
+        requireContext().getSystemService(DisplayManager.class).registerDisplayListener(this,
+                new android.os.Handler(android.os.Looper.getMainLooper()));
+        if (!display.isValid()) closeScreen();
+    }
+
+    @Override public void onStop() {
+        requireContext().getSystemService(DisplayManager.class).unregisterDisplayListener(this);
+        super.onStop();
+    }
+
+    @Override public void onDisplayAdded(int id) {}
+    @Override public void onDisplayChanged(int id) {
+        if (id == displayId && getView() != null && display != null && display.isValid()) updateSummary(getView());
+    }
+    @Override public void onDisplayRemoved(int id) {
+        if (id == displayId && isResumed()) closeScreen();
+    }
+
+    private void updateSummary(View root) {
+        Point size = new Point();
+        display.getRealSize(size);
+        ((TextView) root.findViewById(R.id.deviceTitle)).setText(display.getName());
+        ((TextView) root.findViewById(R.id.deviceSummary)).setText(
+                (display.getState() == Display.STATE_ON ? "已开启" : "待机") + "   ·   "
+                        + Math.round(display.getRefreshRate()) + " Hz   ·   " + (display.isHdr() ? "HDR" : "SDR"));
+        ((TextView) root.findViewById(R.id.resolution_text)).setText("分辨率  " + size.x + " × " + size.y);
+    }
+
     private static final String ARG_DISPLAY_ID = "display_id";
 
     private TextView shizukuStatusText;
@@ -45,9 +77,9 @@ public class DisplayDetailFragment extends Fragment {
     private Button supportedModesToggle;
     private TextView supportedModesText;
     private Button setImePolicyButton;
-    private CheckBox autoOpenLastAppCheckbox;
+    private CompoundButton autoOpenLastAppCheckbox;
     private Button floatingButtonToggle;
-    private CheckBox forceLandscapeCheckbox;
+    private CompoundButton forceLandscapeCheckbox;
 
     public static DisplayDetailFragment newInstance(int displayId) {
         DisplayDetailFragment fragment = new DisplayDetailFragment();
@@ -75,7 +107,18 @@ public class DisplayDetailFragment extends Fragment {
     }
 
     private void showToast(String message) {
-        Toast.makeText(getContext(), message, Toast.LENGTH_SHORT).show();
+        Context context = getContext();
+        if (context != null) {
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void closeScreen() {
+        Activity activity = getActivity();
+        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+            // MainActivity routes this callback through its breadcrumb stack.
+            activity.onBackPressed();
+        }
     }
 
     @Override
@@ -85,12 +128,27 @@ public class DisplayDetailFragment extends Fragment {
         supportedModesToggle = view.findViewById(R.id.supported_modes_toggle);
         supportedModesText = view.findViewById(R.id.supported_modes_text);
         autoOpenLastAppCheckbox = view.findViewById(R.id.autoOpenLastAppCheckbox);
-        displayId = getArguments().getInt(ARG_DISPLAY_ID);
-        DisplayManager displayManager = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
+        Bundle arguments = getArguments();
+        if (arguments == null) {
+            closeScreen();
+            return view;
+        }
+        displayId = arguments.getInt(ARG_DISPLAY_ID);
+        Context context = getContext();
+        if (context == null) {
+            return view;
+        }
+        DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
+            State.log("无法获取显示器服务");
+            closeScreen();
+            return view;
+        }
         display = displayManager.getDisplay(displayId);
 
         if(display == null) {
-            State.currentActivity.get().onBackPressed();
+            State.log("显示器不存在，displayId: " + displayId);
+            closeScreen();
             return view;
         }
 
@@ -114,11 +172,14 @@ public class DisplayDetailFragment extends Fragment {
         display.getMetrics(metrics);
 
         TextView detailText = view.findViewById(R.id.detail_text);
-        TextView resolutionText = view.findViewById(R.id.resolution_text);
-
-        // 设置分辨率文本
-        String resolution = String.format("分辨率: %dx%d", display.getWidth(), display.getHeight());
-        resolutionText.setText(resolution);
+        updateSummary(view);
+        Button toggle = view.findViewById(R.id.showDetails);
+        View panel = view.findViewById(R.id.deviceDetails);
+        toggle.setOnClickListener(v -> {
+            boolean expanded = panel.getVisibility() != View.VISIBLE;
+            panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            toggle.setText(expanded ? "设备详情  −" : "设备详情  ＋");
+        });
 
         String details = String.format(
             "显示器 ID: %d\n" +
@@ -144,11 +205,24 @@ public class DisplayDetailFragment extends Fragment {
         shizukuStatusText = view.findViewById(R.id.shizuku_status);
 
         launchButton = view.findViewById(R.id.start_launcher_button);
-        if (displayId == 0) {
+        if (displayId == Display.DEFAULT_DISPLAY) {
             launchButton.setVisibility(View.GONE);
+        } else if (displayId != State.getBridgeVirtualDisplayId()) {
+            SharedPreferences prefs = context.getSharedPreferences("app_preferences", MODE_PRIVATE);
+            String key = "AUTO_OPEN_LAST_APP_" + display.getName();
+            autoOpenLastAppCheckbox.setVisibility(View.VISIBLE);
+            autoOpenLastAppCheckbox.setChecked(prefs.getBoolean(key, false));
+            autoOpenLastAppCheckbox.setOnCheckedChangeListener((button, enabled) -> {
+                SharedPreferences.Editor update = prefs.edit().putBoolean(key, enabled);
+                if (enabled) update.putBoolean("AUTO_BRIDGE_" + display.getName(), false);
+                update.apply();
+            });
         }
         launchButton.setOnClickListener(v -> {
-            LauncherActivity.start(getContext(), displayId);
+            Context launchContext = getContext();
+            if (launchContext != null) {
+                LauncherActivity.start(launchContext, displayId);
+            }
         });
 
         Button touchpadButton = view.findViewById(R.id.touchpad_button);
@@ -158,7 +232,10 @@ public class DisplayDetailFragment extends Fragment {
             }
         }
         touchpadButton.setOnClickListener(v -> {
-            TouchpadActivity.startTouchpad(getContext(), displayId, false);
+            Context touchpadContext = getContext();
+            if (touchpadContext != null) {
+                TouchpadActivity.startTouchpad(touchpadContext, displayId, false);
+            }
         });
 
         // 添加修改按钮点击事件
@@ -166,7 +243,10 @@ public class DisplayDetailFragment extends Fragment {
         if(ShizukuUtils.hasShizukuStarted()) {
             editResolutionButton.setVisibility(View.VISIBLE);
             editResolutionButton.setOnClickListener(v -> {
-                ResolutionDialog.show(getContext(), displayId, display.getWidth(), display.getHeight());
+                Context dialogContext = getContext();
+                if (dialogContext != null && display != null) {
+                    ResolutionDialog.show(dialogContext, displayId, display.getWidth(), display.getHeight());
+                }
             });
         }
 
@@ -177,7 +257,10 @@ public class DisplayDetailFragment extends Fragment {
         if(ShizukuUtils.hasShizukuStarted()) {
             editDpiButton.setVisibility(View.VISIBLE);
             editDpiButton.setOnClickListener(v -> {
-                DpiDialog.show(getContext(), displayId, metrics.densityDpi);
+                Context dialogContext = getContext();
+                if (dialogContext != null) {
+                    DpiDialog.show(dialogContext, displayId, metrics.densityDpi);
+                }
             });
         }
 
@@ -203,7 +286,7 @@ public class DisplayDetailFragment extends Fragment {
 
         if (displayId == State.getBridgeVirtualDisplayId() || displayId == State.bridgeDisplayId) {
             bridgeButton.setVisibility(View.VISIBLE);
-            bridgeButton.setText("退出桥接");
+            bridgeButton.setText("关闭独立副屏");
             bridgeButton.setOnClickListener(v -> {
                 BridgeActivity.stopVirtualDisplay();
                 if (BridgeActivity.getInstance() != null) {
@@ -221,7 +304,7 @@ public class DisplayDetailFragment extends Fragment {
         if (displayId != Display.DEFAULT_DISPLAY) {
             floatingButtonToggle.setVisibility(View.VISIBLE);
             forceLandscapeCheckbox.setVisibility(View.VISIBLE);
-            SharedPreferences appPreferences = getActivity().getSharedPreferences("app_preferences", MODE_PRIVATE);
+            SharedPreferences appPreferences = context.getSharedPreferences("app_preferences", MODE_PRIVATE);
             boolean isEnabled = appPreferences.getBoolean("FLOATING_BUTTON_" + display.getName(), false);
             boolean forceLandscape = appPreferences.getBoolean("FLOATING_BUTTON_FORCE_LANDSCAPE", false);
             
@@ -229,17 +312,26 @@ public class DisplayDetailFragment extends Fragment {
             forceLandscapeCheckbox.setChecked(forceLandscape);
             
             floatingButtonToggle.setOnClickListener(v -> {
+                Context serviceContext = getContext();
+                if (serviceContext == null || display == null) {
+                    return;
+                }
                 boolean newIsEnabled = !appPreferences.getBoolean("FLOATING_BUTTON_" + display.getName(), false);
+                boolean actualEnabled = newIsEnabled;
                 if (newIsEnabled) {
-                    if (FloatingButtonService.startFloating(getContext(), displayId, false)) {
-                        appPreferences.edit().putBoolean("FLOATING_BUTTON_" + display.getName(), true).apply();
+                    try {
+                        actualEnabled = FloatingButtonService.startFloating(serviceContext, displayId, false);
+                    } catch (RuntimeException exception) {
+                        actualEnabled = false;
+                        State.log("启动悬浮返回键失败: " + exception.getMessage());
                     }
                 } else {
-                    Intent serviceIntent = new Intent(getContext(), FloatingButtonService.class);
-                    getContext().stopService(serviceIntent);
-                    appPreferences.edit().putBoolean("FLOATING_BUTTON_" + display.getName(), false).apply();
+                    Intent serviceIntent = new Intent(serviceContext, FloatingButtonService.class);
+                    serviceContext.stopService(serviceIntent);
+                    actualEnabled = false;
                 }
-                updateFloatingBackButtonText(newIsEnabled);
+                appPreferences.edit().putBoolean("FLOATING_BUTTON_" + display.getName(), actualEnabled).apply();
+                updateFloatingBackButtonText(actualEnabled);
             });
 
             forceLandscapeCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -251,24 +343,31 @@ public class DisplayDetailFragment extends Fragment {
     }
 
     private void updateShizukuStatus() {
-        if (shizukuStatusText == null) {
+        if (shizukuStatusText == null || display == null || getContext() == null) {
             return;
         }
+        if (setImePolicyButton != null) {
+            setImePolicyButton.setVisibility(View.GONE);
+        }
         if (!ShizukuUtils.hasShizukuStarted()) {
-            shizukuStatusText.setText("Shizuku权限状态: 未启动");
+            shizukuStatusText.setText("Shizuku  未启动");
             return;
         }
         try {
             boolean hasPermission = ShizukuUtils.hasPermission();
-            String statusText = "Shizuku权限状态: " + (hasPermission ? "已授权" : "未授权");
+            String statusText = "Shizuku  " + (hasPermission ? "已授权" : "未授权");
             if (hasPermission) {
                 Point baseSize = new Point();
                 IWindowManager windowManager = ServiceUtils.getWindowManager();
+                if (windowManager == null) {
+                    shizukuStatusText.setText(statusText + "\n无法连接系统窗口服务");
+                    return;
+                }
                 windowManager.getBaseDisplaySize(displayId, baseSize);
-                statusText += String.format("\nOverride size: %dx%d", baseSize.x, baseSize.y);
+                statusText += String.format("\n当前尺寸 %dx%d", baseSize.x, baseSize.y);
                 Point initialSize = new Point();
                 windowManager.getInitialDisplaySize(displayId, initialSize);
-                statusText += String.format("\nPhysical size: %dx%d", initialSize.x, initialSize.y);
+                statusText += String.format("\n原生尺寸 %dx%d", initialSize.x, initialSize.y);
                try {
                 int imePolicy = windowManager.getDisplayImePolicy(displayId);
                 switch (imePolicy) {
@@ -286,30 +385,19 @@ public class DisplayDetailFragment extends Fragment {
                         break;
                 }
 
-                   if (displayId != Display.DEFAULT_DISPLAY) {
+                   if (displayId != Display.DEFAULT_DISPLAY && setImePolicyButton != null) {
                        setImePolicyButton.setVisibility(View.VISIBLE);
                        if(imePolicy == 0) {
                            setImePolicyButton.setText("回主屏显示输入法");
                            setImePolicyButton.setOnClickListener(v -> {
-                               windowManager.setDisplayImePolicy(Display.DEFAULT_DISPLAY, 0);
-                               windowManager.setDisplayImePolicy(displayId, 1);
-                               try {
-                                   State.breadcrumbManager.refreshCurrentFragment();
-                               } catch (Throwable e) {
-                                   State.log("回主屏显示输入法，设置失败" + e);
-                               }
+                               applyImePolicy(windowManager, 0, 1,
+                                       "回主屏显示输入法，设置失败");
                            });
                        } else {
                            setImePolicyButton.setText("在此屏幕显示输入法");
                            setImePolicyButton.setOnClickListener(v -> {
-                               windowManager.setDisplayImePolicy(Display.DEFAULT_DISPLAY, 1);
-                               try {
-                                   windowManager.setDisplayImePolicy(displayId, 0);
-                                   State.breadcrumbManager.refreshCurrentFragment();
-                               } catch (Throwable e) {
-                                   windowManager.setDisplayImePolicy(Display.DEFAULT_DISPLAY, 0);
-                                   State.log("在此屏幕显示输入法，设置失败" + e);
-                               }
+                               applyImePolicy(windowManager, 1, 0,
+                                       "在此屏幕显示输入法，设置失败");
                            });
                        }
                    }
@@ -317,17 +405,22 @@ public class DisplayDetailFragment extends Fragment {
                 // ignore
                }
 
-                DisplayInfo displayInfo = ServiceUtils.getDisplayManager().getDisplayInfo(displayId);
-                statusText += String.format("\n默认模式ID: %d", displayInfo.defaultModeId);
-                try {
-                    statusText += String.format("\n刷新率覆盖: %.1f Hz", displayInfo.refreshRateOverride);
-                } catch(Throwable e) {
-                    // ignore
-                }
-                try {
-                    statusText += String.format("\n安装方向: %d", displayInfo.installOrientation);
-                } catch(Throwable e) {
-                    // ignore
+                IDisplayManager displayManager = ServiceUtils.getDisplayManager();
+                if (displayManager != null) {
+                    DisplayInfo displayInfo = displayManager.getDisplayInfo(displayId);
+                    if (displayInfo != null) {
+                        statusText += String.format("\n默认模式ID: %d", displayInfo.defaultModeId);
+                        try {
+                            statusText += String.format("\n刷新率覆盖: %.1f Hz", displayInfo.refreshRateOverride);
+                        } catch(Throwable e) {
+                            // ignore
+                        }
+                        try {
+                            statusText += String.format("\n安装方向: %d", displayInfo.installOrientation);
+                        } catch(Throwable e) {
+                            // ignore
+                        }
+                    }
                 }
                 try {
                     String windowingMode = WindowingMode.getWindowingMode(displayId);
@@ -337,12 +430,20 @@ public class DisplayDetailFragment extends Fragment {
             }
             shizukuStatusText.setText(statusText);
         } catch(Exception e) {
-            shizukuStatusText.setText("Shizuku权限状态: 未授权");
+            shizukuStatusText.setText("Shizuku  未授权");
             State.log("获取 Shizuku 权限失败：" + e.getMessage());
         }
     }
 
     private void setupDisplayModes(Display.Mode[] supportedModes) {
+        if (supportedModesText == null || supportedModesToggle == null) {
+            return;
+        }
+        if (supportedModes == null || supportedModes.length == 0) {
+            supportedModesText.setText("暂无可用显示模式");
+            supportedModesToggle.setVisibility(View.GONE);
+            return;
+        }
         StringBuilder supportedModesStr = new StringBuilder();
         for (Display.Mode mode : supportedModes) {
             supportedModesStr.append(String.format("模式ID: %d, 分辨率: %dx%d, 刷新率: %.1f Hz\n",
@@ -351,32 +452,24 @@ public class DisplayDetailFragment extends Fragment {
                     mode.getPhysicalHeight(),
                     mode.getRefreshRate()));
         }
-        supportedModesText.setText(supportedModesStr.toString());
-
-        // 添加双击事件
-        supportedModesText.setOnClickListener(new View.OnClickListener() {
-            private long lastClickTime = 0;
-            @Override
-            public void onClick(View v) {
-                long clickTime = System.currentTimeMillis();
-                if (clickTime - lastClickTime < 300) { // 双击判断
-                    showDisplayModeDialog(supportedModes);
-                }
-                lastClickTime = clickTime;
-            }
-        });
+        supportedModesText.setText(supportedModesStr.append("\n点按选择显示模式").toString());
+        supportedModesText.setOnClickListener(v -> showDisplayModeDialog(supportedModes));
 
         // 设置点击展开/收起事件
         supportedModesToggle.setOnClickListener(v -> {
             boolean isVisible = supportedModesText.getVisibility() == View.VISIBLE;
             supportedModesText.setVisibility(isVisible ? View.GONE : View.VISIBLE);
-            supportedModesToggle.setText("支持的显示模式 " + (isVisible ? "▼" : "▲"));
+            supportedModesToggle.setText(isVisible ? "支持的显示模式  ＋" : "支持的显示模式  −");
             supportedModesText.requestLayout();
         });
     }
 
     private void showDisplayModeDialog(Display.Mode[] supportedModes) {
-        if (!ShizukuUtils.hasShizukuStarted()) {
+        Context context = getContext();
+        if (context == null || supportedModes == null || supportedModes.length == 0) {
+            return;
+        }
+        if (!ShizukuUtils.hasShizukuStarted() || !ShizukuUtils.hasPermission()) {
             showToast("需要 Shizuku 权限");
             return;
         }
@@ -391,15 +484,23 @@ public class DisplayDetailFragment extends Fragment {
                     mode.getRefreshRate());
         }
 
-        new androidx.appcompat.app.AlertDialog.Builder(getContext())
+        new androidx.appcompat.app.AlertDialog.Builder(context)
             .setTitle("选择显示模式")
             .setItems(items, (dialog, which) -> {
+                if (which < 0 || which >= supportedModes.length) {
+                    return;
+                }
                 Display.Mode selectedMode = supportedModes[which];
                 try {
                     IDisplayManager displayManager = ServiceUtils.getDisplayManager();
+                    if (displayManager == null) {
+                        showToast("无法连接显示器服务");
+                        return;
+                    }
                     displayManager.setUserPreferredDisplayMode(displayId, selectedMode);
-                    showToast("设置是设置了，但是大概率无效");
-                } catch (Exception e) {
+                    showToast("已提交显示模式，以系统实际输出为准");
+                } catch (Exception | LinkageError e) {
+                    showToast("当前系统不支持修改此显示模式");
                     State.log("设置显示模式失败: " + e);
                 }
             })
@@ -410,6 +511,9 @@ public class DisplayDetailFragment extends Fragment {
     
 // 添加新方法:
 private void updateUserRotationText(TextView rotationText) {
+    if (rotationText == null || display == null) {
+        return;
+    }
     int rotation = display.getRotation();
     String rotationStr;
     switch(rotation) {
@@ -432,17 +536,49 @@ private void updateUserRotationText(TextView rotationText) {
 }
 
 private void showRotationDialog() {
-    RotationDialog.show(getContext(), displayId);
+    Context context = getContext();
+    if (context != null) {
+        RotationDialog.show(context, displayId);
+    }
+}
+
+private void refreshNavigation() {
+    BreadcrumbManager manager = State.breadcrumbManager;
+    if (manager != null) {
+        manager.refreshCurrentFragment();
+    }
+}
+
+private void applyImePolicy(IWindowManager windowManager, int defaultPolicy,
+                            int displayPolicy, String errorMessage) {
+    try {
+        windowManager.setDisplayImePolicy(Display.DEFAULT_DISPLAY, defaultPolicy);
+        windowManager.setDisplayImePolicy(displayId, displayPolicy);
+        refreshNavigation();
+    } catch (Throwable exception) {
+        try {
+            windowManager.setDisplayImePolicy(Display.DEFAULT_DISPLAY, 0);
+        } catch (Throwable ignored) {
+            // Keep the original failure as the useful diagnostic.
+        }
+        State.log(errorMessage + ": " + exception.getMessage());
+    }
 }
 
 private void showBridgeDialog() {
-    if (android.os.Build.VERSION.SDK_INT >= 34) {
-        Toast.makeText(getContext(), "安卓15可以直接修改旋转角度，无需桥接", Toast.LENGTH_SHORT).show();
+    Context context = getContext();
+    if (context == null || display == null) {
+        return;
     }
-    BridgeDialog.show(getContext(), display, displayId);
+    if (android.os.Build.VERSION.SDK_INT >= 34) {
+        Toast.makeText(context, "安卓15可以直接修改旋转角度，无需桥接", Toast.LENGTH_SHORT).show();
+    }
+    BridgeDialog.show(context, display, displayId);
 }
 
 private void updateFloatingBackButtonText(boolean isEnabled) {
-    floatingButtonToggle.setText(isEnabled ? "隐藏悬浮返回键" : "展示悬浮返回键");
+    if (floatingButtonToggle != null) {
+        floatingButtonToggle.setText(isEnabled ? "隐藏悬浮返回键" : "展示悬浮返回键");
+    }
 }
 }

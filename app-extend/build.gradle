@@ -5,14 +5,15 @@ plugins {
 
 android {
     namespace 'com.connect_screen.extend'
-    compileSdk 34
+    compileSdk 35
+    buildToolsVersion '35.0.0'
 
     defaultConfig {
         applicationId "com.connect_screen.extend"
         minSdk 26
         targetSdk 34
-        versionCode 200
-        versionName "2.0"
+        versionCode 304
+        versionName "3.0.4"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -24,6 +25,16 @@ android {
         }
     }
     
+    sourceSets {
+        main.java.srcDir '../shared/src/main/java'
+        main.res.srcDir '../shared/src/main/res'
+        test.java.srcDir '../shared/src/test/java'
+    }
+
+    androidResources {
+        ignoreAssetsPattern = "*.spkg"
+    }
+
     buildFeatures {
         aidl true
         buildConfig true
@@ -55,4 +66,8 @@ dependencies {
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'org.bouncycastle:bcprov-jdk15on:1.68'
     implementation 'com.google.zxing:core:3.5.2'
-} 
+}
+
+if (project.hasProperty('uiChecks')) {
+    apply from: rootProject.file('scripts/ui-checks.gradle')
+}

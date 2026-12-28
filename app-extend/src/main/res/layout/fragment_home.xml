@@ -1,94 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/buttonGroup"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:visibility="visible">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:orientation="horizontal">
-        
-        <TextView
-            android:id="@+id/shizukuStatusPrefix"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Shizuku 权限状态: " />
-
-        <TextView
-            android:id="@+id/shizukuStatus"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content" />
-
-        <Button
-            android:id="@+id/shizukuPermissionBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="授权"
-            android:visibility="gone" />
-
-    <Space
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_weight="1" />
-
-    <Button
-        android:id="@+id/exitBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="退出" />
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:scrollbars="none">
+    <LinearLayout android:id="@+id/buttonGroup" style="@style/CSColumn">
+        <com.connect_screen.shared.Dashboard style="@style/CSColumn">
+        <LinearLayout style="@style/CSColumn">
+            <LinearLayout style="@style/App.Card" android:padding="20dp" android:background="@drawable/hero_background">
+                <LinearLayout style="@style/CSRow">
+                    <View android:id="@+id/statusIndicator" android:layout_width="9dp" android:layout_height="9dp"
+                        android:layout_marginEnd="8dp" android:background="@drawable/status_pill_idle" android:importantForAccessibility="no" />
+                    <TextView android:id="@+id/connectionType" style="@style/App.Eyebrow" android:textSize="13sp"
+                        android:letterSpacing="0.04" android:text="@string/cs_wired_outputs" android:textColor="@color/hero_secondary" />
+                </LinearLayout>
+                <ImageView android:layout_width="match_parent" android:layout_height="132dp" android:importantForAccessibility="no"
+                    android:scaleType="fitCenter" android:src="@drawable/cs_screens" />
+                <TextView android:id="@+id/statusLabel" style="@style/App.Title"
+                    android:text="@string/cs_waiting_for_output" android:textColor="@color/white" android:textSize="26sp"
+                    android:accessibilityLiveRegion="polite" />
+                <TextView android:id="@+id/mirrorStatus" style="@style/App.Body" android:text="@string/cs_output_autostart"
+                    android:layout_marginTop="5dp" android:textColor="@color/hero_secondary" />
+                <Button android:id="@+id/displayDeviceBtn" style="@style/Widget.App.Button.Base" android:textColor="@color/white"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/glass"
+                    android:layout_marginTop="14dp" android:text="@string/cs_manage_displays" />
+            </LinearLayout>
+            <LinearLayout style="@style/App.Card" android:orientation="horizontal" android:gravity="center_vertical"
+                android:paddingVertical="10dp" android:paddingHorizontal="16dp">
+                <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/cs_shield"
+                    android:importantForAccessibility="no" android:layout_marginEnd="12dp" />
+                <LinearLayout style="@style/CSHalf">
+                    <TextView android:id="@+id/shizukuStatusPrefix" style="@style/App.Title" android:text="@string/cs_shizuku"
+                        android:textSize="15sp" android:gravity="center_vertical" />
+                    <TextView android:id="@+id/shizukuStatus" style="@style/App.Body" android:text="@string/cs_permission_check" android:textSize="12sp" />
+                </LinearLayout>
+                <View android:id="@+id/shizukuStatusDot" android:layout_width="8dp" android:layout_height="8dp"
+                    android:background="@drawable/status_pill_idle" android:importantForAccessibility="no" />
+                <Button android:id="@+id/shizukuPermissionBtn" style="@style/Widget.App.Button.Secondary"
+                    android:layout_width="wrap_content" android:layout_height="48dp" android:text="@string/cs_authorize" android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout style="@style/CSColumn">
+            <TextView style="@style/CSBlock" android:text="@string/cs_quick_controls" />
+            <LinearLayout style="@style/CSRow" android:baselineAligned="false">
+                <Button android:id="@+id/simulateScreenOffBtn" style="@style/CSQuick" android:layout_marginEnd="6dp"
+                    android:drawableTop="@drawable/cs_sleep" android:text="@string/cs_sleep_panel" />
+                <Button android:id="@+id/touchpadBtn" style="@style/CSQuick" android:layout_marginStart="6dp"
+                    android:drawableTop="@drawable/cs_touch" android:text="@string/cs_touchpad" />
+            </LinearLayout>
+            <TextView android:id="@+id/controlHint" style="@style/CSFine" android:text="@string/cs_wake_hint" />
+            <TextView style="@style/CSBlock" android:text="@string/cs_input_display" />
+            <Button android:id="@+id/inputDeviceBtn" style="@style/CSAction" android:layout_marginBottom="10dp"
+                android:drawableStart="@drawable/cs_gear" android:drawableEnd="@drawable/cs_arrow" android:text="@string/cs_display_settings" />
+            <Button android:id="@+id/shizukuBtn" style="@style/CSAction" android:layout_marginBottom="10dp"
+                android:drawableStart="@drawable/cs_help" android:drawableEnd="@drawable/cs_arrow" android:text="@string/cs_authorization_guide" />
+            <Button android:id="@+id/githubButton" style="@style/CSAction" android:layout_marginBottom="10dp"
+                android:drawableStart="@drawable/cs_display" android:drawableEnd="@drawable/cs_arrow" android:text="@string/cs_github_profile" />
+        </LinearLayout>
+        </com.connect_screen.shared.Dashboard>
     </LinearLayout>
-
-    <Button
-        android:id="@+id/displayDeviceBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:minWidth="200dp"
-        android:text="屏幕" />
-    
-    <Button
-        android:id="@+id/simulateScreenOffBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:minWidth="200dp"
-        android:text="模拟熄屏" />
-
-    <Button
-        android:id="@+id/touchpadBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:minWidth="200dp"
-        android:text="触控板" />
-
-    <Button
-        android:id="@+id/inputDeviceBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:minWidth="200dp"
-        android:text="设置" />
-
-    <Button
-        android:id="@+id/shizukuBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp"
-        android:minWidth="200dp"
-        android:text="Shizuku" />
-
-    <Button
-        android:id="@+id/aboutBtn"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:minWidth="200dp"
-        android:text="关于" />
-
-</LinearLayout>
+</ScrollView>

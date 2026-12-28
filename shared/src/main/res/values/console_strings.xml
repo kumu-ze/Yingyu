@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cs_github" translatable="false">GitHub</string>
+    <string name="cs_wired_outputs">TYPE-C / HDMI</string>
+    <string name="cs_waiting_for_output">等待连接</string>
+    <string name="cs_output_autostart">连接外接显示器后自动开始。</string>
+    <string name="cs_shizuku">Shizuku</string>
+    <string name="cs_permission_check">检查授权中</string>
+    <string name="cs_authorize">授权</string>
+    <string name="cs_diagnostics_expand">运行诊断  ＋</string>
+    <string name="cs_share_logs">分享诊断日志</string>
+    <string name="cs_pick_app">选择副屏应用</string>
+    <string name="cs_quick_controls">快捷控制</string>
+    <string name="cs_sleep_panel">主屏息屏</string>
+    <string name="cs_touchpad">触控板</string>
+    <string name="cs_wake_hint">连接后可用 · 按音量键唤醒主屏</string>
+    <string name="cs_local_audio">声音保留在本机</string>
+    <string name="cs_external_touchpad">副屏触控板</string>
+    <string name="cs_done">完成</string>
+    <string name="cs_cursor_mode">光标模式</string>
+    <string name="cs_switch_mode">切换模式</string>
+    <string name="cs_external_back">副屏返回</string>
+    <string name="cs_reopen_app">重新打开副屏应用</string>
+</resources>

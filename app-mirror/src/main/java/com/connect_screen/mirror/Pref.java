@@ -21,13 +21,9 @@ public class Pref {
     public static final String KEY_DISPLAYLINK_WIDTH = "displaylink_width";
     public static final String KEY_DISPLAYLINK_HEIGHT = "displaylink_height";
     public static final String KEY_DISPLAYLINK_REFRESH_RATE = "displaylink_refresh_rate";
-    public static final String KEY_SELECTED_CLIENT = "selected_client";
-    public static final String KEY_AUTO_CONNECT_CLIENT = "auto_connect_client";
     public static final String KEY_DISABLE_ACCESSIBILITY = "disable_accessibility";
     public static final String KEY_USE_BLACK_IMAGE = "use_black_image";
     public static final String KEY_PREVENT_AUTO_LOCK = "prevent_auto_lock";
-    public static final String KEY_DISABLE_REMOTE_SUBMIX = "disable_remote_submix";
-    public static boolean doNotAutoStartMoonlight;
 
     public static boolean getAutoRotate() {
         return getBoolean(KEY_AUTO_ROTATE, true);
@@ -73,10 +69,6 @@ public class Pref {
         return getBoolean(KEY_SHOW_FLOATING_IN_MIRROR_MODE, false);
     }
 
-    public static boolean getAutoConnectClient() {
-        return getBoolean(KEY_AUTO_CONNECT_CLIENT, false);
-    }
-
     public static int getSingleAppDpi() {
         return getInt(KEY_SINGLE_APP_DPI, 160);
     }
@@ -97,10 +89,6 @@ public class Pref {
         return getString(KEY_SELECTED_APP_PACKAGE, "");
     }
 
-    public static String getSelectedClient() {
-        return getString(KEY_SELECTED_CLIENT, "");
-    }
-
     public static boolean getDisableAccessibility() {
         return getBoolean(KEY_DISABLE_ACCESSIBILITY, false);
     }
@@ -111,10 +99,6 @@ public class Pref {
 
     public static boolean getPreventAutoLock() {
         return getBoolean(KEY_PREVENT_AUTO_LOCK, false);
-    }
-
-    public static boolean getDisableRemoteSubmix() {
-        return getBoolean(KEY_DISABLE_REMOTE_SUBMIX, false);
     }
 
     private static String getString(String key, String defaultValue) {

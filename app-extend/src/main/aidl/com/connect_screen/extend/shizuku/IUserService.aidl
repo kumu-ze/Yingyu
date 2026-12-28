@@ -10,9 +10,10 @@ interface IUserService {
 
     String executeCommand(String command) = 3;
 
-    void setScreenPower(int powerMode) = 4;
+    boolean setScreenPower(int powerMode) = 4;
 
-    void startListenVolumeKey() = 5;
+    boolean blankInternalDisplay(IBinder owner) = 12;
+    boolean isPanelBlank() = 13;
 
     void stopListenVolumeKey() = 6;
 }

@@ -14,7 +14,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
@@ -25,9 +25,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.connect_screen.shared.GitHubLink;
 import com.connect_screen.mirror.job.AcquireShizuku;
-import com.connect_screen.mirror.job.ConnectToClient;
-import com.connect_screen.mirror.job.SunshineServer;
 import com.connect_screen.mirror.shizuku.PermissionManager;
 import com.connect_screen.mirror.shizuku.ShizukuUtils;
 
@@ -43,30 +42,26 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_mirror_settings);
         preferences = getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        findViewById(R.id.backButton).setOnClickListener(v -> finish());
         
         // 初始化视图和设置监听器
-        CheckBox singleAppModeCheckbox = findViewById(R.id.singleAppModeCheckbox);
+        CompoundButton singleAppModeCheckbox = findViewById(R.id.singleAppModeCheckbox);
         Button selectAppButton = findViewById(R.id.selectAppButton);
         View singleAppContainer = findViewById(R.id.singleAppContainer);
-        CheckBox autoRotateCheckbox = findViewById(R.id.autoRotateCheckbox);
-        CheckBox autoScaleCheckbox = findViewById(R.id.autoScaleCheckbox);
+        CompoundButton autoRotateCheckbox = findViewById(R.id.autoRotateCheckbox);
+        CompoundButton autoScaleCheckbox = findViewById(R.id.autoScaleCheckbox);
         EditText dpiEditText = findViewById(R.id.dpiEditText);
         LinearLayout dpiLayout = findViewById(R.id.dpiLayout);
-        CheckBox autoHideFloatingCheckbox = findViewById(R.id.autoHideFloatingCheckbox);
-        CheckBox autoScreenOffCheckbox = findViewById(R.id.autoScreenOffCheckbox);
-        CheckBox autoBindInputCheckbox = findViewById(R.id.autoBindInputCheckbox);
-        CheckBox autoMoveImeCheckbox = findViewById(R.id.autoMoveImeCheckbox);
-        CheckBox disableUsbAudioCheckbox = findViewById(R.id.disableUsbAudioCheckbox);
-        CheckBox useTouchscreenCheckbox = findViewById(R.id.useTouchscreenCheckbox);
-        CheckBox autoMatchAspectRatioCheckbox = findViewById(R.id.autoMatchAspectRatioCheckbox);
-        CheckBox showFloatingInMirrorModeCheckbox = findViewById(R.id.showFloatingInMirrorModeCheckbox);
-        CheckBox autoConnectClientCheckbox = findViewById(R.id.autoConnectClientCheckbox);
-        LinearLayout clientConnectionContainer = findViewById(R.id.clientConnectionContainer);
-        Spinner clientSpinner = findViewById(R.id.clientSpinner);
-        Button connectClientButton = findViewById(R.id.connectClientButton);
-        CheckBox useBlackImageCheckbox = findViewById(R.id.useBlackImageCheckbox);
-        CheckBox preventAutoLockCheckbox = findViewById(R.id.preventAutoLockCheckbox);
-        CheckBox disableRemoteSubmixCheckbox = findViewById(R.id.disableRemoteSubmixCheckbox);
+        CompoundButton autoHideFloatingCheckbox = findViewById(R.id.autoHideFloatingCheckbox);
+        CompoundButton autoScreenOffCheckbox = findViewById(R.id.autoScreenOffCheckbox);
+        CompoundButton autoBindInputCheckbox = findViewById(R.id.autoBindInputCheckbox);
+        CompoundButton autoMoveImeCheckbox = findViewById(R.id.autoMoveImeCheckbox);
+        CompoundButton disableUsbAudioCheckbox = findViewById(R.id.disableUsbAudioCheckbox);
+        CompoundButton useTouchscreenCheckbox = findViewById(R.id.useTouchscreenCheckbox);
+        CompoundButton autoMatchAspectRatioCheckbox = findViewById(R.id.autoMatchAspectRatioCheckbox);
+        CompoundButton showFloatingInMirrorModeCheckbox = findViewById(R.id.showFloatingInMirrorModeCheckbox);
+        CompoundButton useBlackImageCheckbox = findViewById(R.id.useBlackImageCheckbox);
+        CompoundButton preventAutoLockCheckbox = findViewById(R.id.preventAutoLockCheckbox);
         
         // 加载保存的设置
         boolean singleAppMode = Pref.getSingleAppMode();
@@ -81,15 +76,25 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         boolean useTouchscreen = Pref.getUseTouchscreen();
         boolean autoMatchAspectRatio = Pref.getAutoMatchAspectRatio();
         boolean showFloatingInMirrorMode = Pref.getShowFloatingInMirrorMode();
-        boolean autoConnectClient = Pref.getAutoConnectClient();
         boolean useBlackImage = Pref.getUseBlackImage();
         boolean preventAutoLock = Pref.getPreventAutoLock();
-        boolean disableRemoteSubmix = Pref.getDisableRemoteSubmix();
         
         singleAppModeCheckbox.setChecked(singleAppMode);
         autoRotateCheckbox.setChecked(autoRotate);
         autoScaleCheckbox.setChecked(autoScale);
         dpiEditText.setText(String.valueOf(singleAppDpi));
+        findViewById(R.id.displaylinkSection).setVisibility(BuildConfig.DISPLAYLINK ? View.VISIBLE : View.GONE);
+        android.widget.SeekBar slider = findViewById(R.id.dpiSlider);
+        slider.setProgress(singleAppDpi);
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar control, int dpi, boolean user) {
+                if (user) dpiEditText.setText(String.valueOf(dpi));
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar control) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar control) {
+                saveDpiSetting(dpiEditText);
+            }
+        });
         autoHideFloatingCheckbox.setChecked(floatingBackButton);
         autoScreenOffCheckbox.setChecked(autoScreenOff);
         autoBindInputCheckbox.setChecked(autoBindInput);
@@ -98,35 +103,27 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         useTouchscreenCheckbox.setChecked(useTouchscreen);
         autoMatchAspectRatioCheckbox.setChecked(autoMatchAspectRatio);
         showFloatingInMirrorModeCheckbox.setChecked(showFloatingInMirrorMode);
-        autoConnectClientCheckbox.setChecked(autoConnectClient);
         useBlackImageCheckbox.setChecked(useBlackImage);
         preventAutoLockCheckbox.setChecked(preventAutoLock);
-        disableRemoteSubmixCheckbox.setChecked(disableRemoteSubmix);
-        if (ShizukuUtils.hasPermission()) {
-            autoScreenOffCheckbox.setText("自动熄屏（用音量键唤醒，如果无法唤醒长按电源键强制关机）");
-        }
-
         // 显示已选择的应用名称（如果有）
         String selectedAppName = preferences.getString(Pref.KEY_SELECTED_APP_NAME, "");
         if (!selectedAppName.isEmpty() && singleAppMode) {
-            singleAppModeCheckbox.setText("单应用投屏: " + selectedAppName);
+            singleAppModeCheckbox.setText("独立异屏 · " + selectedAppName);
         } else {
-            singleAppModeCheckbox.setText("单应用投屏（可以投微软桌面这类启动器类型的应用）");
+            singleAppModeCheckbox.setText("独立异屏");
         }
         
         // 监听复选框变化
         singleAppModeCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
             preferences.edit().putBoolean(Pref.KEY_SINGLE_APP_MODE, isChecked).apply();
             autoScaleCheckbox.setEnabled(!isChecked);
-            autoMatchAspectRatioCheckbox.setEnabled(!isChecked);
+            autoMatchAspectRatioCheckbox.setEnabled(!isChecked && ShizukuUtils.hasPermission());
             showFloatingInMirrorModeCheckbox.setEnabled(!isChecked);
             singleAppContainer.setVisibility(isChecked ? View.VISIBLE : View.GONE);
             
-            if (!isChecked) {
-                singleAppModeCheckbox.setText("单应用投屏（可以投微软桌面这类启动器类型的应用）");
-            } else if (!selectedAppName.isEmpty()) {
-                singleAppModeCheckbox.setText("单应用投屏: " + selectedAppName);
-            }
+            String selected = preferences.getString(Pref.KEY_SELECTED_APP_NAME, "");
+            singleAppModeCheckbox.setText(isChecked && !selected.isEmpty() ? "独立异屏 · " + selected : "独立异屏");
+            if (isChecked && Pref.getSelectedAppPackage().isEmpty()) showAppSelectionDialog();
         });
         autoScaleCheckbox.setEnabled(!singleAppMode);
         autoMatchAspectRatioCheckbox.setEnabled(!singleAppMode);
@@ -152,18 +149,13 @@ public class MirrorSettingsActivity extends AppCompatActivity {
             showResolutionDialog(currentResolutionText);
         });
 
-        // 添加关于按钮点击事件
-        Button aboutButton = findViewById(R.id.aboutButton);
-        aboutButton.setOnClickListener(v -> {
-            Intent intent = new Intent(this, AboutActivity.class);
-            startActivity(intent);
-        });
+        findViewById(R.id.githubButton).setOnClickListener(GitHubLink::open);
 
-        
         // 添加授权按钮
         Button shizukuPermissionBtn = findViewById(R.id.shizukuPermissionBtn);
         shizukuPermissionBtn.setOnClickListener(v -> {
-            State.startNewJob(new AcquireShizuku());
+            if (!ShizukuUtils.hasShizukuStarted()) ShizukuUtils.showStartGuide(this);
+            else State.startNewJob(new AcquireShizuku());
         });
 
         // 更新Shizuku状态
@@ -190,6 +182,7 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         Button dpiConfirmButton = findViewById(R.id.dpiConfirmButton);
         dpiConfirmButton.setOnClickListener(v -> {
             saveDpiSetting(dpiEditText);
+            android.widget.Toast.makeText(this, "已保存，重新连接时生效", android.widget.Toast.LENGTH_SHORT).show();
         });
 
         // 添加悬浮返回键复选框监听器
@@ -272,44 +265,8 @@ public class MirrorSettingsActivity extends AppCompatActivity {
             preferences.edit().putBoolean(Pref.KEY_SHOW_FLOATING_IN_MIRROR_MODE, isChecked).apply();
         });
 
-        // 显示或隐藏客户端连接容器
-        clientConnectionContainer.setVisibility(autoConnectClient ? View.VISIBLE : View.GONE);
-        
-        // 设置自动连接客户端复选框监听器
-        autoConnectClientCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            preferences.edit().putBoolean(Pref.KEY_AUTO_CONNECT_CLIENT, isChecked).apply();
-            clientConnectionContainer.setVisibility(isChecked ? View.VISIBLE : View.GONE);
-            
-            // 如果选中，加载客户端列表
-            if (isChecked) {
-                loadClientList(clientSpinner);
-            }
-        });
-        
-        // 如果自动连接客户端已启用，加载客户端列表
-        if (autoConnectClient) {
-            loadClientList(clientSpinner);
-        }
-        
-        // 设置连接按钮点击事件
-        connectClientButton.setOnClickListener(v -> {
-            String selectedClient = (String) clientSpinner.getSelectedItem();
-            if (selectedClient != null && !selectedClient.isEmpty()) {
-                if (selectedClient.equals("手工输入")) {
-                    // 显示手工输入对话框
-                    showManualInputDialog();
-                } else {
-                    // 保存选中的客户端
-                    preferences.edit().putString(Pref.KEY_SELECTED_CLIENT, selectedClient).apply();
-                    int pin = (int)(Math.random() * 9000) + 1000;
-                    SunshineServer.suppressPin = String.valueOf(pin);
-                    ConnectToClient.connect(pin);
-                }
-            }
-        });
-
         // 初始化无障碍禁用复选框
-        CheckBox disableAccessibilityCheckbox = findViewById(R.id.disableAccessibilityCheckbox);
+        CompoundButton disableAccessibilityCheckbox = findViewById(R.id.disableAccessibilityCheckbox);
         boolean disableAccessibility = preferences.getBoolean(Pref.KEY_DISABLE_ACCESSIBILITY, false);
         disableAccessibilityCheckbox.setChecked(disableAccessibility);
         
@@ -318,9 +275,8 @@ public class MirrorSettingsActivity extends AppCompatActivity {
             preferences.edit().putBoolean(Pref.KEY_DISABLE_ACCESSIBILITY, isChecked).apply();
             updateAccessibilityStatus(accessibilityStatus);
             if (isChecked) {
-                if (ShizukuUtils.hasPermission()) {
-                    TouchpadAccessibilityService.disableAll(MirrorSettingsActivity.this);
-                }
+                TouchpadAccessibilityService service = TouchpadAccessibilityService.getInstance();
+                if (service != null) service.disableSelf();
             }
         });
 
@@ -332,27 +288,21 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         // 添加阻止自动锁屏复选框监听器
         preventAutoLockCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
             preferences.edit().putBoolean(Pref.KEY_PREVENT_AUTO_LOCK, isChecked).apply();
+            if (WiredDisplayService.instance != null) WiredDisplayService.instance.updateWakeLock();
         });
-        if (!ShizukuUtils.hasPermission()) {
-            preventAutoLockCheckbox.setEnabled(false);
-        }
 
-        // 添加禁用 REMOTE_SUBMIX 复选框监听器
-        disableRemoteSubmixCheckbox.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            preferences.edit().putBoolean(Pref.KEY_DISABLE_REMOTE_SUBMIX, isChecked).apply();
-        });
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        SunshineServer.suppressPin = null;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         
+        boolean granted = ShizukuUtils.hasPermission();
+        for (int id : new int[]{R.id.autoBindInputCheckbox, R.id.autoMoveImeCheckbox,
+                R.id.disableUsbAudioCheckbox, R.id.useTouchscreenCheckbox}) {
+            findViewById(id).setEnabled(granted);
+        }
+        findViewById(R.id.autoMatchAspectRatioCheckbox).setEnabled(granted && !Pref.getSingleAppMode());
         // 更新权限状态
         TextView shizukuStatus = findViewById(R.id.shizukuStatus);
         Button shizukuPermissionBtn = findViewById(R.id.shizukuPermissionBtn);
@@ -364,7 +314,7 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         updateOverlayStatus(overlayStatus);
 
         // 更新无障碍状态显示
-        CheckBox disableAccessibilityCheckbox = findViewById(R.id.disableAccessibilityCheckbox);
+        CompoundButton disableAccessibilityCheckbox = findViewById(R.id.disableAccessibilityCheckbox);
         boolean disableAccessibility = preferences.getBoolean(Pref.KEY_DISABLE_ACCESSIBILITY, false);
         disableAccessibilityCheckbox.setChecked(disableAccessibility);
     }
@@ -376,8 +326,10 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         String status;
         if (!started) {
             status = "未启动";
-            permissionBtn.setVisibility(View.GONE);
+            permissionBtn.setText(R.string.shizuku_guide);
+            permissionBtn.setVisibility(View.VISIBLE);
         } else if (!hasPermission) {
+            permissionBtn.setText(R.string.cs_authorize);
             status = "已启动未授权";
             permissionBtn.setVisibility(View.VISIBLE);
         } else {
@@ -433,93 +385,28 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         }
     }
 
-    private void showAppSelectionDialog() {
-        // 获取所有桌面应用
-        PackageManager pm = getPackageManager();
-        Intent intent = new Intent(Intent.ACTION_MAIN);
-        intent.addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> launcherApps = pm.queryIntentActivities(intent, 0);
-        
-        // 按应用名称排序
-        launcherApps.sort((a, b) -> {
-            String labelA = a.loadLabel(pm).toString();
-            String labelB = b.loadLabel(pm).toString();
-            return labelA.compareToIgnoreCase(labelB);
-        });
-        
-        // 创建自定义适配器来显示应用图标和名称
-        AppListAdapter adapter = new AppListAdapter(this, launcherApps, pm);
-        
-        // 创建并显示选择对话框
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("请固定设置为微软桌面，ATV Launcher这类应用，一劳永逸");
-        builder.setAdapter(adapter, (dialog, which) -> {
-            ResolveInfo selectedApp = launcherApps.get(which);
-            String selectedPackage = selectedApp.activityInfo.packageName;
-            String selectedName = selectedApp.loadLabel(pm).toString();
-            
-            // 保存选择的应用
-            preferences.edit()
-                    .putString(Pref.KEY_SELECTED_APP_PACKAGE, selectedPackage)
-                    .putString(Pref.KEY_SELECTED_APP_NAME, selectedName)
-                    .apply();
-            
-            // 更新UI显示
-            CheckBox singleAppModeCheckbox = findViewById(R.id.singleAppModeCheckbox);
-            singleAppModeCheckbox.setText("单应用投屏: " + selectedName);
-        });
-        
-        builder.show();
+    @Override public void finish() {
+        if (preferences != null && getIntent().hasExtra("modeBefore")) {
+            boolean mode = preferences.getBoolean(Pref.KEY_SINGLE_APP_MODE, false);
+            String pkg = preferences.getString(Pref.KEY_SELECTED_APP_PACKAGE, "");
+            if (mode && pkg.isEmpty()) {
+                mode = false;
+                preferences.edit().putBoolean(Pref.KEY_SINGLE_APP_MODE, false).apply();
+            }
+            if (mode != getIntent().getBooleanExtra("modeBefore", false)
+                    || (mode && !pkg.equals(getIntent().getStringExtra("appBefore")))) {
+                setResult(RESULT_OK);
+            }
+        }
+        super.finish();
     }
 
-    // 自定义适配器用于显示应用图标和名称
-    private static class AppListAdapter extends ArrayAdapter<ResolveInfo> {
-        private final PackageManager pm;
-        private final int ICON_SIZE_DP = 36; // 统一图标大小为36dp
-        
-        public AppListAdapter(Context context, List<ResolveInfo> apps, PackageManager pm) {
-            super(context, android.R.layout.simple_list_item_2, android.R.id.text1, apps);
-            this.pm = pm;
-        }
-        
-        @NonNull
-        @Override
-        public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
-            if (convertView == null) {
-                convertView = LayoutInflater.from(getContext()).inflate(
-                        android.R.layout.simple_list_item_2, parent, false);
-            }
-            
-            ResolveInfo app = getItem(position);
-            if (app != null) {
-                TextView text1 = convertView.findViewById(android.R.id.text1);
-                TextView text2 = convertView.findViewById(android.R.id.text2);
-                
-                text1.setText(app.loadLabel(pm));
-                text2.setText(app.activityInfo.packageName);
-                
-                // 设置应用图标并统一大小
-                try {
-                    // 获取图标
-                    android.graphics.drawable.Drawable icon = app.loadIcon(pm);
-                    
-                    // 计算图标大小（dp转px）
-                    float density = getContext().getResources().getDisplayMetrics().density;
-                    int iconSizePx = Math.round(ICON_SIZE_DP * density);
-                    
-                    // 设置图标大小
-                    icon.setBounds(0, 0, iconSizePx, iconSizePx);
-                    
-                    // 设置图标到TextView
-                    text1.setCompoundDrawables(icon, null, null, null);
-                    text1.setCompoundDrawablePadding(10);
-                } catch (Exception e) {
-                    // 如果加载图标失败，忽略错误
-                }
-            }
-            
-            return convertView;
-        }
+    private void showAppSelectionDialog() {
+        AppPicker.show(this, (pkg, label) -> {
+            preferences.edit().putString(Pref.KEY_SELECTED_APP_PACKAGE, pkg)
+                    .putString(Pref.KEY_SELECTED_APP_NAME, label).apply();
+            ((CompoundButton) findViewById(R.id.singleAppModeCheckbox)).setText("独立异屏 · " + label);
+        });
     }
 
     private void saveDpiSetting(EditText dpiEditText) {
@@ -529,15 +416,16 @@ public class MirrorSettingsActivity extends AppCompatActivity {
             if (dpi < 60) dpi = 60;
             if (dpi > 600) dpi = 600;
             dpiEditText.setText(String.valueOf(dpi)); // 更新显示值
+            ((android.widget.SeekBar) findViewById(R.id.dpiSlider)).setProgress(dpi);
             preferences.edit().putInt(Pref.KEY_SINGLE_APP_DPI, dpi).apply(); // 保存DPI设置
         } catch (NumberFormatException e) {
             // 如果输入无效，恢复为默认值或上次保存的值
-            dpiEditText.setText(Pref.getSingleAppDpi());
+            dpiEditText.setText(String.valueOf(Pref.getSingleAppDpi()));
         }
     }
 
     private void updateResolutionText(TextView textView) {
-        String resolutionText = String.format("Displaylink 输出: %dx%d@%dHz", 
+        String resolutionText = String.format("%d × %d  ·  %d Hz",
                 Pref.getDisplaylinkWidth(), 
                 Pref.getDisplaylinkHeight(),
                 Pref.getDisplaylinkRefreshRate());
@@ -609,105 +497,32 @@ public class MirrorSettingsActivity extends AppCompatActivity {
         
         // 创建并显示对话框
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("Displaylink 输出分辨率");
+        builder.setTitle("DisplayLink 输出分辨率");
         builder.setView(dialogView);
-        builder.setPositiveButton("确定", (dialog, which) -> {
-            try {
-                int width = Integer.parseInt(widthEditText.getText().toString());
-                int height = Integer.parseInt(heightEditText.getText().toString());
-                int refreshRate = Integer.parseInt(refreshRateEditText.getText().toString());
-                
-                // 限制刷新率范围在24-240之间
-                refreshRate = Math.max(24, Math.min(240, refreshRate));
-                
-                preferences.edit()
-                        .putInt(Pref.KEY_DISPLAYLINK_WIDTH, width)
-                        .putInt(Pref.KEY_DISPLAYLINK_HEIGHT, height)
-                        .putInt(Pref.KEY_DISPLAYLINK_REFRESH_RATE, refreshRate)
-                        .apply();
-                
-                // 更新显示的分辨率文本
-                updateResolutionText(currentResolutionText);
-            } catch (NumberFormatException e) {
-                // ignore
-            }
-        });
+        builder.setPositiveButton("保存", null);
         builder.setNegativeButton("取消", null);
-        builder.show();
-    }
-
-    // 加载客户端列表
-    private void loadClientList(Spinner spinner) {
-        // 设置默认选中项
-        String selectedClient = Pref.getSelectedClient();
-        // 示例数据
-        List<String> clients = new ArrayList<>();
-        clients.add("手工输入");
-        if (!selectedClient.isEmpty()) {
-            clients.add(selectedClient);
-        }
-        clients.addAll(State.discoveredConnectScreenClients);
-        
-        // 创建适配器
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(
-            this,
-            android.R.layout.simple_spinner_item,
-            clients
-        );
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-
-        if (!selectedClient.isEmpty()) {
-            for (int i = 0; i < clients.size(); i++) {
-                if (clients.get(i).equals(selectedClient)) {
-                    spinner.setSelection(i);
-                    break;
-                }
-            }
-        }
-    }
-
-    // 显示手工输入对话框
-    private void showManualInputDialog() {
-        // 创建对话框布局
-        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_manual_client_input, null);
-        
-        // 获取对话框中的控件
-        EditText ipEditText = dialogView.findViewById(R.id.ipEditText);
-        EditText portEditText = dialogView.findViewById(R.id.portEditText);
-        
-        // 设置默认端口
-        portEditText.setText("42515");
-        
-        // 创建并显示对话框
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        builder.setTitle("手工输入客户端");
-        builder.setView(dialogView);
-        builder.setPositiveButton("确定", (dialog, which) -> {
-            try {
-                String ip = ipEditText.getText().toString().trim();
-                String port = portEditText.getText().toString().trim();
-                
-                if (!ip.isEmpty()) {
-                    // 保存手工输入的客户端信息
-                    String clientAddress = ip;
-                    if (!port.isEmpty()) {
-                        clientAddress += ":" + port;
-                    }
-                    preferences.edit().putString(Pref.KEY_SELECTED_CLIENT, clientAddress).apply();
-                    
-                    // 刷新客户端列表
-                    Spinner clientSpinner = findViewById(R.id.clientSpinner);
-                    loadClientList(clientSpinner);
-                    int pin = (int) (Math.random() * 9000) + 1000;
-                    SunshineServer.suppressPin = String.valueOf(pin);
-                    ConnectToClient.connect(pin);
-                }
-            } catch (Exception e) {
-                // 处理异常
-            }
+        AlertDialog dialog = builder.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int width = readNumber(widthEditText, 320, 7680);
+            int height = readNumber(heightEditText, 240, 4320);
+            int refreshRate = readNumber(refreshRateEditText, 24, 240);
+            if (width < 0 || height < 0 || refreshRate < 0) return;
+            preferences.edit()
+                    .putInt(Pref.KEY_DISPLAYLINK_WIDTH, width)
+                    .putInt(Pref.KEY_DISPLAYLINK_HEIGHT, height)
+                    .putInt(Pref.KEY_DISPLAYLINK_REFRESH_RATE, refreshRate).apply();
+            updateResolutionText(currentResolutionText);
+            dialog.dismiss();
         });
-        builder.setNegativeButton("取消", null);
-        builder.show();
     }
-} 
+
+    private int readNumber(EditText field, int min, int max) {
+        try {
+            int value = Integer.parseInt(field.getText().toString());
+            if (value >= min && value <= max) return value;
+        } catch (NumberFormatException ignored) { }
+        field.setError("请输入 " + min + " 到 " + max + " 之间的整数");
+        return -1;
+    }
+
+}

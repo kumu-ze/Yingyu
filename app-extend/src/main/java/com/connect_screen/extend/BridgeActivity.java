@@ -32,11 +32,16 @@ public class BridgeActivity extends AppCompatActivity {
     }
 
     private SurfaceView surfaceView;
+    private ImageReader fallbackImageReader;
+    private boolean returnToMainActivity = true;
 
     // 添加坐标调整方法
     private static float[] adjustTouchCoordinates(float x, float y, int rotation,
                                                   int targetWidth, int targetHeight, int sourceWidth, int sourceHeight) {
         // 计算缩放比例
+        if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+            return new float[]{x, y};
+        }
         float scaleX = (float) targetWidth / sourceWidth;
         float scaleY = (float) targetHeight / sourceHeight;
 
@@ -68,6 +73,7 @@ public class BridgeActivity extends AppCompatActivity {
     }
 
     public static void stopVirtualDisplay() {
+        com.connect_screen.extend.job.ProjectViaBridge.closePresentation();
         if (State.bridgeVirtualDisplay == null) {
             return;
         }
@@ -110,25 +116,56 @@ public class BridgeActivity extends AppCompatActivity {
         // 创建并设置 SurfaceView
         surfaceView = new SurfaceView(this);
         VirtualDisplayArgs args = getIntent().getParcelableExtra("virtualDisplayArgs");
+        if (args == null || args.width <= 0 || args.height <= 0 || args.dpi <= 0) {
+            returnToMainActivity = false;
+            State.log("Bridge Activity 缺少有效的虚拟显示参数");
+            finish();
+            return;
+        }
         
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
                 Surface surface = holder.getSurface();
-                
-                if (State.bridgeVirtualDisplay == null) {
-                    stopVirtualDisplay();
-                    State.bridgeVirtualDisplay = CreateVirtualDisplay.createVirtualDisplay(args, surface);
-                    State.log("Bridge Activity 创建了新的虚拟显示器");
-                } else {
-                    State.bridgeVirtualDisplay.setSurface(surface);
-                    State.log("Bridge Activity 复用了已有的虚拟显示器");
+                if (surface == null || !surface.isValid()) {
+                    returnToMainActivity = false;
+                    State.log("Bridge Activity 收到无效的 Surface");
+                    finish();
+                    return;
                 }
                 
-                State.breadcrumbManager.popBreadcrumb();
+                try {
+                    if (State.bridgeVirtualDisplay == null) {
+                        stopVirtualDisplay();
+                        State.bridgeVirtualDisplay =
+                                CreateVirtualDisplay.createVirtualDisplay(args, surface);
+                        State.log("Bridge Activity 创建了新的虚拟显示器");
+                    } else {
+                        State.bridgeVirtualDisplay.setSurface(surface);
+                        State.log("Bridge Activity 复用了已有的虚拟显示器");
+                    }
+                } catch (RuntimeException exception) {
+                    returnToMainActivity = false;
+                    State.log("Bridge Activity 创建虚拟显示器失败: " + exception.getMessage());
+                    finish();
+                    return;
+                }
+
+                if (State.bridgeVirtualDisplay == null
+                        || State.bridgeVirtualDisplay.getDisplay() == null) {
+                    returnToMainActivity = false;
+                    State.bridgeDisplayId = -1;
+                    State.log("Bridge Activity 未获得有效的虚拟显示器");
+                    finish();
+                    return;
+                }
+                BreadcrumbManager manager = State.breadcrumbManager;
                 Display jumpToDisplay = State.bridgeVirtualDisplay.getDisplay();
-                State.breadcrumbManager.pushBreadcrumb("屏幕 " + jumpToDisplay.getDisplayId(), 
-                    () -> DisplayDetailFragment.newInstance(jumpToDisplay.getDisplayId()));
+                if (manager != null) {
+                    manager.popBreadcrumb();
+                    manager.pushBreadcrumb("屏幕 " + jumpToDisplay.getDisplayId(),
+                            () -> DisplayDetailFragment.newInstance(jumpToDisplay.getDisplayId()));
+                }
             }
 
             @Override
@@ -137,8 +174,20 @@ public class BridgeActivity extends AppCompatActivity {
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
                 if (State.bridgeVirtualDisplay != null) {
-                    ImageReader imageReader = ImageReader.newInstance(args.width, args.height, 1, 2);
-                    State.bridgeVirtualDisplay.setSurface(imageReader.getSurface());
+                    ImageReader replacement = null;
+                    try {
+                        replacement = ImageReader.newInstance(args.width, args.height, android.graphics.PixelFormat.RGBA_8888, 2);
+                        State.bridgeVirtualDisplay.setSurface(replacement.getSurface());
+                        if (fallbackImageReader != null) {
+                            fallbackImageReader.close();
+                        }
+                        fallbackImageReader = replacement;
+                    } catch (RuntimeException exception) {
+                        if (replacement != null) {
+                            replacement.close();
+                        }
+                        State.log("Surface 销毁后切换备用画面失败: " + exception.getMessage());
+                    }
                 }
             }
         });
@@ -147,6 +196,10 @@ public class BridgeActivity extends AppCompatActivity {
         surfaceView.setOnTouchListener((v, event) -> {
             if (State.bridgeVirtualDisplay != null) {
                 Display virtualDisplay = State.bridgeVirtualDisplay.getDisplay();
+                if (virtualDisplay == null || surfaceView.getWidth() <= 0
+                        || surfaceView.getHeight() <= 0) {
+                    return true;
+                }
                 int rotation = virtualDisplay.getRotation();
                 int displayId = virtualDisplay.getDisplayId();
 
@@ -162,7 +215,13 @@ public class BridgeActivity extends AppCompatActivity {
                 MotionEventHidden motionEventHidden = Refine.unsafeCast(event);
                 motionEventHidden.setDisplayId(displayId);
                 try {
-                    ServiceUtils.getInputManager().injectInputEvent(event, 0);
+                    android.hardware.input.IInputManager inputManager =
+                            ServiceUtils.getInputManager();
+                    if (inputManager != null) {
+                        inputManager.injectInputEvent(event, 0);
+                    } else {
+                        State.log("无法连接输入服务，触摸事件未注入");
+                    }
                 } catch (Exception e) {
                     Log.e("BridgeActivity", "注入触摸事件失败", e);
                 }
@@ -176,12 +235,24 @@ public class BridgeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         Log.i("BridgeActivity", "BridgeActivity onDestroy");
+        if (fallbackImageReader != null) {
+            fallbackImageReader.close();
+            fallbackImageReader = null;
+        }
         super.onDestroy();
-        Intent intent = new Intent(this, MainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ActivityOptions options = ActivityOptions.makeBasic();
-        options.setLaunchDisplayId(0);
-        this.startActivity(intent, options.toBundle());
-        instance = null;
+        if (instance == this) {
+            instance = null;
+        }
+        if (returnToMainActivity && !isChangingConfigurations()) {
+            try {
+                Intent intent = new Intent(this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setLaunchDisplayId(0);
+                startActivity(intent, options.toBundle());
+            } catch (RuntimeException exception) {
+                Log.w("BridgeActivity", "返回主界面失败", exception);
+            }
+        }
     }
 }

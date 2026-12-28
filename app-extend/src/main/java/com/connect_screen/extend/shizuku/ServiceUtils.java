@@ -24,6 +24,7 @@ import android.view.IWindowManager;
 import android.widget.Toast;
 
 import com.connect_screen.extend.FloatingButtonService;
+import com.connect_screen.extend.BreadcrumbManager;
 import com.connect_screen.extend.State;
 import com.connect_screen.extend.job.BindAllExternalInputToDisplay;
 
@@ -113,15 +114,49 @@ public class ServiceUtils {
         }
     }
 
-    public static void launchPackage(Context context, String packageName, int targetDisplayId) {
-        DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-        Display display = displayManager.getDisplay(targetDisplayId);
-        if (display == null) {
-            return;
+    public static boolean launchPackage(Context context, String packageName, int targetDisplayId) {
+        if (context == null || packageName == null || packageName.trim().isEmpty()) {
+            State.log("请先选择要在副屏打开的应用");
+            return false;
         }
-        _launchPackage(context, packageName, targetDisplayId);
-        if (android.os.Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-            _launchPackage(context, packageName, targetDisplayId);
+        DisplayManager dm = context.getSystemService(DisplayManager.class);
+        Display display = dm == null ? null : dm.getDisplay(targetDisplayId);
+        if (display == null || !display.isValid()) {
+            State.log("目标显示器已断开");
+            return false;
+        }
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(packageName);
+        if (launch == null || launch.getComponent() == null) {
+            State.log("找不到可启动的应用，请重新选择");
+            return false;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (targetDisplayId != Display.DEFAULT_DISPLAY && targetDisplayId != State.getBridgeVirtualDisplayId()
+                && !com.connect_screen.shared.OutputRouting.canHost(context, display, launch)) {
+            return com.connect_screen.extend.job.ProjectViaBridge.launchOnRestrictedOutput(context, display, packageName);
+        }
+        ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId);
+        boolean started = false;
+        if (ShizukuUtils.hasPermission()) {
+            try {
+                ActivityOptionsHidden hidden = Refine.unsafeCast(options);
+                hidden.setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN);
+                int result = startActivity(launch, options);
+                // START_ABORTED and other non-fatal refusals are also positive.
+                started = result >= 0 && result < 100;
+                State.log("副屏启动返回 " + result + "，目标 " + targetDisplayId);
+            } catch (Exception | LinkageError failure) {
+                State.log("全屏启动不可用，转用系统启动方式，" + failure.getClass().getSimpleName());
+            }
+        }
+        if (!started) {
+            try {
+                ActivityOptions standard = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId);
+                context.startActivity(launch, standard.toBundle());
+            } catch (RuntimeException failure) {
+                State.log("无法在目标屏打开应用，" + failure.getMessage());
+                return false;
+            }
         }
         SharedPreferences appPreferences = context.getSharedPreferences("app_preferences", Context.MODE_PRIVATE);
         if (appPreferences.getBoolean("FLOATING_BUTTON_" + display.getName(), false)) {
@@ -133,71 +168,12 @@ public class ServiceUtils {
         }
         if (targetDisplayId != Display.DEFAULT_DISPLAY) {
             State.lastSingleAppDisplay = targetDisplayId;
-            State.breadcrumbManager.refreshCurrentFragment();
+            refreshNavigation();
         }
-    }
-    public static void _launchPackage(Context context, String packageName, int targetDisplayId) {
-        if (ShizukuUtils.hasPermission()) {
-            launchAppWithShizuku(packageName, context, targetDisplayId);
-            return;
-        }
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                launchAppNormally(packageName, context, targetDisplayId);
-            } else {
-                if (State.getBridgeVirtualDisplayId() == targetDisplayId) {
-                    launchAppWithShizuku(packageName, context, targetDisplayId);
-                } else {
-                    launchAppNormally(packageName, context, targetDisplayId);
-                }
-            }
-        } catch (Exception e) {
-            if (ShizukuUtils.hasPermission()) {
-                launchAppWithShizuku(packageName, context, targetDisplayId);
-            } else {
-                Toast.makeText(context, "启动应用失败，该屏幕需要 shizuku 授权", Toast.LENGTH_SHORT).show();
-                State.log("启动应用失败，该屏幕需要 shizuku 授权: " + e);
-            }
-        }
-    }
-
-    private static void launchAppNormally(String packageName, Context context, int targetDisplayId) {
-        PackageManager packageManager = context.getPackageManager();
-        Intent launchIntent = packageManager.getLaunchIntentForPackage(packageName);
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            options.setLaunchDisplayId(targetDisplayId);
-            context.startActivity(launchIntent, options.toBundle());
+        if (!State.isJobRunning() && ShizukuUtils.hasPermission()) {
             State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
         }
-    }
-
-    private static void launchAppWithShizuku(String packageName, Context context, int targetDisplayId) {
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            PackageManager packageManager = context.getPackageManager();
-            ComponentName componentName = packageManager.getLaunchIntentForPackage(packageName).getComponent();
-            intent.setComponent(componentName);
-            intent.setPackage(packageName);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            options.setLaunchDisplayId(targetDisplayId);
-            ActivityOptionsHidden optionsHidden = Refine.unsafeCast(options);
-            optionsHidden.setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN);
-            int result = ServiceUtils.startActivity(intent, options);
-            if (result < 0) {
-                Toast.makeText(context, "使用 Shizuku 启动应用失败", Toast.LENGTH_SHORT).show();
-                State.log("使用 Shizuku 启动应用失败，返回值: " + result);
-            } else {
-                State.log("使用 Shizuku 启动应用成功: " + packageName);
-            }
-            State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
-        } catch (Exception e) {
-            Toast.makeText(context, "使用 Shizuku 启动应用失败", Toast.LENGTH_SHORT).show();
-            State.log("使用 Shizuku 启动应用失败: " + e.getMessage());
-        }
+        return true;
     }
 
     public static int callPendingIntent(PendingIntent pendingIntent, ActivityOptions options, int displayId) {
@@ -270,7 +246,15 @@ public class ServiceUtils {
     }
 
     public static void launchActivity(Context context, Class<?> activityClass, int targetDisplayId) {
+        if (context == null || activityClass == null) {
+            State.log("启动活动失败：上下文或活动类为空");
+            return;
+        }
         DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
+            State.log("启动活动失败：无法获取显示器服务");
+            return;
+        }
         Display display = displayManager.getDisplay(targetDisplayId);
         if (display == null) {
             return;
@@ -281,7 +265,14 @@ public class ServiceUtils {
         }
         if (targetDisplayId != Display.DEFAULT_DISPLAY) {
             State.lastSingleAppDisplay = targetDisplayId;
-            State.breadcrumbManager.refreshCurrentFragment();
+            refreshNavigation();
+        }
+    }
+
+    private static void refreshNavigation() {
+        BreadcrumbManager manager = State.breadcrumbManager;
+        if (manager != null) {
+            manager.refreshCurrentFragment();
         }
     }
 

@@ -3,7 +3,6 @@ package com.connect_screen.mirror.job;
 import android.content.Context;
 import android.content.Intent;
 
-import com.connect_screen.mirror.TouchpadAccessibilityService;
 import com.connect_screen.mirror.TouchpadActivity;
 
 
@@ -27,6 +26,5 @@ public class StartTouchPad implements Job {
         intent.putExtra("display_id", displayId);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         context.startActivity(intent);
-        TouchpadAccessibilityService.startServiceByShizuku(context);
     }
 }

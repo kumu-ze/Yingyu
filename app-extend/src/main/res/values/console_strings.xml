@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cs_back_to_display">返回显示器</string>
+    <string name="cs_external_app">副屏应用</string>
+    <string name="cs_app_filter">应用筛选</string>
+    <string name="cs_app_search">搜索应用名称或包名</string>
+    <string name="cs_no_apps">没有匹配的应用，可调整搜索词或筛选条件。</string>
+    <string name="cs_exit">退出</string>
+    <string name="cs_independent_hint">在外屏上创建独立的应用空间。无需捕获主屏画面，断开连接时副屏会关闭。</string>
+    <string name="cs_rotate_content">跟随内容旋转</string>
+    <string name="cs_auto_bridge">下次自动创建副屏</string>
+    <string name="cs_enter_dpi">输入 DPI 值</string>
+    <string name="cs_width_label">宽度：</string>
+    <string name="cs_height_label">高度：</string>
+    <string name="cs_confirm_resolution">部分设备调整后画面可能拉伸。如未在确认框内保留更改，将自动恢复原分辨率。</string>
+    <string name="cs_auto_open_app">连接后打开上次的应用</string>
+    <string name="cs_configure_independent">配置独立副屏</string>
+    <string name="cs_floating_landscape">显示悬浮键时强制横屏</string>
+    <string name="cs_display_parameters">显示参数</string>
+    <string name="cs_edit">修改</string>
+    <string name="cs_supported_modes_expand">支持的显示模式  ＋</string>
+    <string name="cs_device_details_expand">设备详情  ＋</string>
+    <string name="cs_displays">显示器</string>
+    <string name="cs_system_cast">系统无线投屏设置</string>
+    <string name="cs_manage_displays">管理显示器</string>
+    <string name="cs_input_display">显示与输入</string>
+    <string name="cs_display_settings">显示器与键鼠设置</string>
+    <string name="cs_authorization_guide">授权与连接指南</string>
+    <string name="cs_github_profile" translatable="false">GitHub · kumu-ze</string>
+    <string name="cs_bind_device">绑定</string>
+    <string name="cs_audio_power">声音与电源</string>
+    <string name="cs_prefer_panel_sleep">优先使用硬件息屏</string>
+    <string name="cs_awake_on_charge">充电时保持唤醒</string>
+    <string name="cs_system_window">系统窗口</string>
+    <string name="cs_desktop_mode">强制桌面模式（可能需要重启）</string>
+    <string name="cs_resize_windows">允许调整应用窗口大小</string>
+    <string name="cs_freeform">启用自由窗口</string>
+    <string name="cs_allow_multiwindow">允许固定尺寸应用进入多窗口</string>
+    <string name="cs_disable_projection_protection">停用屏幕共享防护</string>
+    <string name="cs_input_devices">输入设备</string>
+    <string name="cs_input_guide">连接外设后，选择要接收键鼠输入的屏幕。</string>
+    <string name="cs_external_devices">外接输入设备</string>
+    <string name="cs_connected_devices">已连接设备</string>
+    <string name="cs_internal_devices">内置输入设备</string>
+    <string name="cs_activation_mode">激活方式</string>
+    <string name="cs_wired_activation">有线激活</string>
+    <string name="cs_wireless_activation">无线激活</string>
+    <string name="cs_qr_code">二维码</string>
+    <string name="cs_save_shizuku">保存 Shizuku 安装包</string>
+    <string name="cs_open_external">在副屏打开</string>
+    <string name="cs_open_local">在主屏打开</string>
+    <string name="cs_view_details">查看</string>
+</resources>

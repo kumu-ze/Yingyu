@@ -11,7 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
+import android.widget.CompoundButton;
 import android.widget.Spinner;
 import android.widget.Toast;
 
@@ -29,7 +29,6 @@ import com.connect_screen.extend.shizuku.PermissionManager;
 import com.connect_screen.extend.shizuku.ShizukuUtils;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 public class SettingsFragment extends Fragment {
@@ -38,14 +37,14 @@ public class SettingsFragment extends Fragment {
     private Button btnBind;
     private RecyclerView rvExternalDevices;
     private RecyclerView rvInternalDevices;
-    private CheckBox cbForceDesktop;
-    private CheckBox cbForceResizable;
-    private CheckBox cbEnableFreeform;
-    private CheckBox cbEnableNonResizable;
-    private CheckBox cbDisableScreenShareProtection;
-    private CheckBox cbDisableUsbAudio;
-    private CheckBox cbUseRealScreenOff;
-    private CheckBox cbStayOnWhilePlugged;
+    private CompoundButton cbForceDesktop;
+    private CompoundButton cbForceResizable;
+    private CompoundButton cbEnableFreeform;
+    private CompoundButton cbEnableNonResizable;
+    private CompoundButton cbDisableScreenShareProtection;
+    private CompoundButton cbDisableUsbAudio;
+    private CompoundButton cbUseRealScreenOff;
+    private CompoundButton cbStayOnWhilePlugged;
     private View externalDeviceContainer;
 
     @Nullable
@@ -70,6 +69,7 @@ public class SettingsFragment extends Fragment {
         initializeDisplaySpinner();
         setupBindButton();
         setupDeviceLists();
+        setupUseRealScreenOffCheckbox();
 
         if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
             setupDisableScreenShareProtectionCheckbox();
@@ -78,7 +78,6 @@ public class SettingsFragment extends Fragment {
             setupEnableFreeformCheckbox();
             setupEnableNonResizableCheckbox();
             setupDisableUsbAudioCheckbox();
-            setupUseRealScreenOffCheckbox();
             setupStayOnWhilePluggedCheckbox();
         } else {
             cbDisableScreenShareProtection.setVisibility(View.GONE);
@@ -94,17 +93,32 @@ public class SettingsFragment extends Fragment {
     }
 
     private void initializeDisplaySpinner() {
-        DisplayManager displayManager = (DisplayManager) requireContext().getSystemService(Context.DISPLAY_SERVICE);
-        Display[] displays = displayManager.getDisplays();
-        displayList = Arrays.asList(displays);
+        Context context = getContext();
+        if (context == null || spinnerDisplays == null) {
+            return;
+        }
+
+        DisplayManager displayManager =
+                (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        displayList = new ArrayList<>();
+        if (displayManager != null) {
+            Display[] displays = displayManager.getDisplays();
+            if (displays != null) {
+                for (Display display : displays) {
+                    if (display != null) {
+                        displayList.add(display);
+                    }
+                }
+            }
+        }
 
         List<String> displayNames = new ArrayList<>();
-        for (Display display : displays) {
+        for (Display display : displayList) {
             displayNames.add("显示器 " + display.getDisplayId() + " (" + display.getName() + ")");
         }
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-            requireContext(),
+            context,
             android.R.layout.simple_spinner_item,
             displayNames
         );
@@ -113,41 +127,62 @@ public class SettingsFragment extends Fragment {
     }
 
     private void setupBindButton() {
+        if (btnBind == null) {
+            return;
+        }
         btnBind.setOnClickListener(v -> {
+            Context context = getContext();
+            if (context == null) {
+                return;
+            }
             if (!ShizukuUtils.hasShizukuStarted()) {
-                Toast.makeText(requireContext(), "需要安装 shizuku", Toast.LENGTH_SHORT).show();
+                Toast.makeText(context, "需要安装 shizuku", Toast.LENGTH_SHORT).show();
                 return;
             }
             int selectedPosition = spinnerDisplays.getSelectedItemPosition();
-            if (selectedPosition != -1 && selectedPosition < displayList.size()) {
+            if (displayList != null && selectedPosition >= 0
+                    && selectedPosition < displayList.size()) {
                 Display selectedDisplay = displayList.get(selectedPosition);
-                State.startNewJob(new BindAllExternalInputToDisplay(selectedDisplay.getDisplayId()));
+                if (selectedDisplay != null) {
+                    State.startNewJob(
+                            new BindAllExternalInputToDisplay(selectedDisplay.getDisplayId()));
+                }
             }
         });
     }
 
     private void setupDeviceLists() {
-        InputManager inputManager = (InputManager) requireContext().getSystemService(Context.INPUT_SERVICE);
-        int[] deviceIds = inputManager.getInputDeviceIds();
+        Context context = getContext();
+        if (context == null || rvExternalDevices == null || rvInternalDevices == null) {
+            return;
+        }
+        InputManager inputManager =
+                (InputManager) context.getSystemService(Context.INPUT_SERVICE);
+        int[] deviceIds = inputManager == null ? null : inputManager.getInputDeviceIds();
         
         List<InputDevice> externalDevices = new ArrayList<>();
         List<InputDevice> internalDevices = new ArrayList<>();
         
-        for (int deviceId : deviceIds) {
-            InputDevice device = InputDevice.getDevice(deviceId);
-            if (device != null) {
-                if (device.isExternal()) {
-                    externalDevices.add(device);
-                } else {
-                    internalDevices.add(device);
+        if (deviceIds != null) {
+            for (int deviceId : deviceIds) {
+                InputDevice device = InputDevice.getDevice(deviceId);
+                if (device != null) {
+                    if (com.connect_screen.extend.InputDeviceCompat.isExternal(device)) {
+                        externalDevices.add(device);
+                    } else {
+                        internalDevices.add(device);
+                    }
                 }
             }
         }
 
-        externalDeviceContainer.setVisibility(externalDevices.isEmpty() ? View.GONE : View.VISIBLE);
+        if (externalDeviceContainer != null) {
+            externalDeviceContainer.setVisibility(
+                    externalDevices.isEmpty() ? View.GONE : View.VISIBLE);
+        }
         
-        rvExternalDevices.setLayoutManager(new LinearLayoutManager(requireContext()));
-        rvInternalDevices.setLayoutManager(new LinearLayoutManager(requireContext()));
+        rvExternalDevices.setLayoutManager(new LinearLayoutManager(context));
+        rvInternalDevices.setLayoutManager(new LinearLayoutManager(context));
         
         DeviceAdapter externalAdapter = new DeviceAdapter(externalDevices, this::showDeviceDetails);
         DeviceAdapter internalAdapter = new DeviceAdapter(internalDevices, this::showDeviceDetails);
@@ -157,9 +192,11 @@ public class SettingsFragment extends Fragment {
     }
 
     private void showDeviceDetails(InputDevice device) {
-        State.breadcrumbManager.pushBreadcrumb(device.getName(), () ->
-        InputDeviceDetailFragment.newInstance(device.getId())
-        );
+        BreadcrumbManager manager = State.breadcrumbManager;
+        if (manager != null && device != null) {
+            manager.pushBreadcrumb(device.getName(),
+                    () -> InputDeviceDetailFragment.newInstance(device.getId()));
+        }
     }
 
     private void setupForceDesktopCheckbox() {
@@ -182,8 +219,6 @@ public class SettingsFragment extends Fragment {
                 Settings.Global.putInt(requireContext().getContentResolver(),
                         "force_desktop_mode_on_external_displays", isChecked ? 1 : 0);
                         
-                Settings.Global.putInt(requireContext().getContentResolver(),
-                "force_desktop_mode_on_external_displays", isChecked ? 1 : 0);
             } catch (SecurityException e) {
                 State.log("failed: " + e);
             }

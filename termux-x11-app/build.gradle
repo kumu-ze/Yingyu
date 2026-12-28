@@ -2,7 +2,8 @@ apply plugin: 'com.android.library'
 
 android {
     namespace 'com.termux.x11'
-    compileSdk 34
+    compileSdk 35
+    buildToolsVersion '35.0.0'
 
     defaultConfig {
         minSdk 28
@@ -57,7 +58,7 @@ afterEvaluate {
                 preferences << [ type: 'Boolean',  key: node.getAttribute("app:key"), default: node.getAttribute("app:defaultValue") ]
         }
 
-        def out = file('build/generated/java/com/termux/x11/Prefs.java')
+        def out = layout.buildDirectory.file('generated/java/com/termux/x11/Prefs.java').get().asFile
         out.getParentFile().exists() || out.getParentFile().mkdirs()
         out.delete()
         out.createNewFile()
@@ -87,6 +88,6 @@ afterEvaluate {
         out << '  }\n'
         out << '}\n'
     }
-    android.sourceSets.main.java.srcDirs += 'build/generated/java'
+    android.sourceSets.main.java.srcDirs += layout.buildDirectory.dir('generated/java').get().asFile
     preBuild.dependsOn generatePrefs
 }

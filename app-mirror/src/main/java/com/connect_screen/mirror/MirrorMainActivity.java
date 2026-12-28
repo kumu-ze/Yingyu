@@ -11,7 +11,7 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
@@ -30,59 +30,42 @@ import com.connect_screen.mirror.shizuku.ShizukuUtils;
 
 import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
-import java.lang.ref.WeakReference;
-
 import rikka.shizuku.Shizuku;
-import com.topjohnwu.superuser.Shell;
 
+import com.connect_screen.mirror.job.MirrorDisplayMonitor;
+import android.view.Display;
+import androidx.appcompat.widget.SwitchCompat;
+
+/** Entry activity for mirror mode. UI rendering is driven by MirrorUiState. */
 public class MirrorMainActivity extends AppCompatActivity implements IMainActivity {
-
-    static {
-        // Set settings before the main shell can be created
-        Shell.enableVerboseLogging = BuildConfig.DEBUG;
-        Shell.setDefaultBuilder(Shell.Builder.create()
-                .setFlags(Shell.FLAG_MOUNT_MASTER)
-                .setTimeout(10));
-    }
-
-    public static final int REQUEST_CODE_MEDIA_PROJECTION = 1001; // 定义一个请求码
-    public static final int REQUEST_RECORD_AUDIO_PERMISSION = 1002;
-    public static final String TAG = "MirrorMainActivity";
+    public static final int REQUEST_CODE_MEDIA_PROJECTION = 1001;
+    private static final String TAG = "MirrorMainActivity";
+    private static final int SETTINGS = 1002;
 
     private RecyclerView logRecyclerView;
     private LogAdapter logAdapter;
-
-    // 添加时间戳和延迟常量
-    private static final long MONITOR_INIT_DELAY = 3000; // 5秒延迟
-    private long lastCheckTime = 0;
-
-    Button settingsBtn;
-    Button screenOffBtn;
-    Button touchScreenBtn;
-    Button exitBtn;
-    TextView mirrorStatus;
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_RECORD_AUDIO_PERMISSION) {
-            State.resumeJob();
-        } else {
-            State.log("未知权限请求代码: " + requestCode);
-        }
-    }
-
-    private void onRequestShizukuPermissionsResult(int requestCode, int grantResult) {
+    private Button settingsButton;
+    private Button screenOffButton;
+    private Button touchScreenButton;
+    private Button switchModeButton;
+    private TextView mirrorStatus;
+    private TextView statusLabel;
+    private View statusIndicator;
+    private long pendingProjection;
+    private void onShizukuPermissionResult(int requestCode, int grantResult) {
         if (requestCode == AcquireShizuku.SHIZUKU_PERMISSION_REQUEST_CODE) {
-            State.log("Shizuku 权限请求结果: " + (grantResult == PackageManager.PERMISSION_GRANTED ? "已授权" : "被拒绝"));
+            State.log("Shizuku 权限请求结果: "
+                    + (grantResult == PackageManager.PERMISSION_GRANTED ? "已授权" : "被拒绝"));
             State.resumeJob();
-        } else {
-            State.log("未知 Shizuku 请求代码: " + requestCode);
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                State.bindUserService();
+                MirrorDisplayMonitor.retryIndependent();
+            }
         }
     }
 
-    private final Shizuku.OnRequestPermissionResultListener REQUEST_PERMISSION_RESULT_LISTENER =
-        this::onRequestShizukuPermissionsResult;
+    private final Shizuku.OnRequestPermissionResultListener permissionResultListener =
+            this::onShizukuPermissionResult;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -90,9 +73,8 @@ public class MirrorMainActivity extends AppCompatActivity implements IMainActivi
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 HiddenApiBypass.addHiddenApiExemptions("");
-                android.util.Log.i("MainActivity", "成功添加隐藏API豁免");
-            } catch (Exception e) {
-                android.util.Log.e("MainActivity", "添加隐藏API豁免失败: " + e.getMessage());
+            } catch (Exception | LinkageError exception) {
+                android.util.Log.e(TAG, "添加隐藏 API 豁免失败", exception);
             }
         }
     }
@@ -100,350 +82,372 @@ public class MirrorMainActivity extends AppCompatActivity implements IMainActivi
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 设置 State.currentActivity 为当前的 MainActivity 实例
+        setContentView(R.layout.activity_main);
         State.setCurrentActivity(this);
 
-        // 强制全屏模式，防止小米澎湃系统等以小窗打开
-        enforceFullScreen();
+        pendingProjection = savedInstanceState == null ? 0 : savedInstanceState.getLong("projectionJob");
+        bindViews();
+        setupLogs();
+        setupControls();
+        setDiagnosticsExpanded(savedInstanceState != null && savedInstanceState.getBoolean("diagnosticsExpanded"));
+        State.uiState.observe(this, this::renderUi);
+        Shizuku.addRequestPermissionResultListener(permissionResultListener);
 
-        // 添加保持屏幕常亮的标志
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prepareRuntime();
+        refresh();
+    }
 
-        // 获取 DoNotAutoStartMoonlight 参数
-        boolean doNotAutoStartMoonlight = getIntent().getBooleanExtra("DoNotAutoStartMoonlight", false);
-        if (doNotAutoStartMoonlight) {
-            Pref.doNotAutoStartMoonlight = doNotAutoStartMoonlight;
-        }
-
-        AcquireShizuku.fixRootShizuku();
-        if (!Pref.getDisableAccessibility()) {
-            ensureAccessiblityServiceStarted();
-        }
-
-        // 检查 SunshineService 是否已经在运行，如果没有运行才启动
-        if (SunshineService.instance == null) {
-            startMediaProjectionService();
-        } else {
-            State.log("SunshineService 服务已在运行");
-        }
-        
-        Shizuku.addRequestPermissionResultListener(REQUEST_PERMISSION_RESULT_LISTENER);
-
-        setContentView(R.layout.activity_main);
-
-        // 初始化日志列表
+    private void bindViews() {
         logRecyclerView = findViewById(R.id.logRecyclerView);
+        settingsButton = findViewById(R.id.settingsBtn);
+        screenOffButton = findViewById(R.id.screenOffBtn);
+        touchScreenButton = findViewById(R.id.touchScreenBtn);
+        switchModeButton = findViewById(R.id.switchModeBtn);
+        mirrorStatus = findViewById(R.id.mirrorStatus);
+        statusLabel = findViewById(R.id.statusLabel);
+        statusIndicator = findViewById(R.id.statusIndicator);
+    }
+
+    private void setupLogs() {
         logAdapter = new LogAdapter(State.logs);
         logRecyclerView.setLayoutManager(new LinearLayoutManager(this));
+        logRecyclerView.setHasFixedSize(true);
         logRecyclerView.setAdapter(logAdapter);
-
-
-        // 观察 UI 状态变化
-        State.uiState.observe(this, this::updateUI);
-
-        // 初始化主界面控件
-        initHomeControls();
     }
 
-    private void ensureAccessiblityServiceStarted() {
-        if (TouchpadAccessibilityService.isAccessibilityServiceEnabled(this)) {
-            Intent serviceIntent = new Intent(this, TouchpadAccessibilityService.class);
-            this.startService(serviceIntent);
-        }
+    private void openSettings() {
+        startActivityForResult(new Intent(this, MirrorSettingsActivity.class)
+                .putExtra("modeBefore", Pref.getSingleAppMode())
+                .putExtra("appBefore", Pref.getSelectedAppPackage()), SETTINGS);
     }
 
-    /**
-     * 强制全屏运行，防止在小米澎湃系统/MIUI等上以小窗或自由窗口模式打开
-     */
-    private void enforceFullScreen() {
-        try {
-            // 退出多窗口/小窗/自由窗口模式
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                if (isInMultiWindowMode()) {
-                    // 通过设置FLAG来尝试退出多窗口
-                    android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
-                    params.flags |= android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN;
-                    getWindow().setAttributes(params);
-                }
-            }
-            // 确保 Activity 以全屏 Task 模式启动
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-                try {
-                    // 尝试通过反射调用 moveTaskToFront 确保全屏
-                    android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-                    if (am != null) {
-                        am.moveTaskToFront(getTaskId(), 0);
-                    }
-                } catch (Exception e) {
-                    // ignore
-                }
-            }
-        } catch (Exception e) {
-            android.util.Log.w(TAG, "enforceFullScreen failed: " + e.getMessage());
-        }
-    }
-
-    // 添加初始化主界面控件的方法
-    private void initHomeControls() {
-        settingsBtn = findViewById(R.id.settingsBtn);
-        screenOffBtn = findViewById(R.id.screenOffBtn);
-        touchScreenBtn = findViewById(R.id.touchScreenBtn);
-        exitBtn = findViewById(R.id.exitBtn);
-        mirrorStatus = findViewById(R.id.mirrorStatus);
-        
-        // 获取设置
-        
-        refresh();
-
-        // 设置按钮点击事件
-        settingsBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(this, MirrorSettingsActivity.class);
-            startActivity(intent);
+    private void setupControls() {
+        settingsButton.setOnClickListener(v -> {
+            State.clearErrorStatus();
+            openSettings();
         });
-
-        screenOffBtn.setOnClickListener(v -> {
-            CreateVirtualDisplay.doPowerOffScreen(this);
-        });
-
-        // 切换镜像模式按钮
-        Button switchModeBtn = findViewById(R.id.switchModeBtn);
-        if (switchModeBtn != null) {
-            switchModeBtn.setOnClickListener(v -> {
-                switchToMirrorMode();
-            });
-        }
-
-        touchScreenBtn.setOnClickListener(v -> {
-            boolean useTouchscreen = Pref.getUseTouchscreen();
-            if (ShizukuUtils.hasPermission() && useTouchscreen) {
-                VirtualDisplay virtualDisplay = State.displaylinkState.getVirtualDisplay();
-                if (virtualDisplay == null) {
-                    virtualDisplay = State.mirrorVirtualDisplay;
-                }
-                if (virtualDisplay == null) {
-                    return;
-                }
-                int displayId = virtualDisplay.getDisplay().getDisplayId();
-                Intent intent = new Intent(this, TouchscreenActivity.class);
-                intent.putExtra("surface", virtualDisplay.getSurface());
-                intent.putExtra("display", displayId);
-                startActivity(intent);
+        screenOffButton.setOnClickListener(v -> CreateVirtualDisplay.doPowerOffScreen(this));
+        touchScreenButton.setOnClickListener(v -> openTouchControls());
+        switchModeButton.setOnClickListener(v -> selectMode(false));
+        findViewById(R.id.singleModeBtn).setOnClickListener(v -> selectMode(true));
+        findViewById(R.id.pickAppBtn).setOnClickListener(v -> pickApp());
+        findViewById(R.id.shizukuPermissionBtn).setOnClickListener(v -> {
+            if (!ShizukuUtils.hasShizukuStarted()) {
+                ShizukuUtils.showStartGuide(this);
+            } else if (!ShizukuUtils.hasPermission()) {
+                State.startNewJob(new AcquireShizuku());
             } else {
-                TouchpadActivity.startTouchpad(this, State.lastSingleAppDisplay, false);
+                State.bindUserService();
             }
         });
-
-        exitBtn.setOnClickListener(v -> {
-            if (AutoRotateAndScaleForDisplaylink.instance != null) {
-                AutoRotateAndScaleForDisplaylink.instance.release();
+        ((SwitchCompat) findViewById(R.id.autoSleepSwitch)).setOnCheckedChangeListener((v, checked) -> {
+            if (checked != Pref.getAutoScreenOff()) preferences().edit()
+                    .putBoolean(Pref.KEY_AUTO_SCREEN_OFF, checked).apply();
+        });
+        findViewById(R.id.exitBtn).setOnClickListener(v -> exitMirrorMode());
+        findViewById(R.id.permissionBtn).setOnClickListener(v -> {
+            State.clearErrorStatus();
+            if (WiredDisplayService.instance == null) prepareRuntime();
+            else {
+                MirrorDisplayMonitor.rescan();
+                if (MirrorDisplayMonitor.output() == null) android.widget.Toast.makeText(this,
+                        "未检测到外屏，请检查视频线和输入源", android.widget.Toast.LENGTH_SHORT).show();
             }
-            ExitAll.execute(this, false);
+        });
+        findViewById(R.id.diagnosticsBtn).setOnClickListener(v ->
+                setDiagnosticsExpanded(findViewById(R.id.diagnosticsPanel).getVisibility() != View.VISIBLE));
+        findViewById(R.id.shareLogsBtn).setOnClickListener(v -> {
+            String content;
+            synchronized (State.logs) { content = android.text.TextUtils.join("\n", State.logs); }
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, content).putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name) + "诊断日志"), getString(R.string.cs_share_logs)));
         });
     }
 
-    /**
-     * 切换回镜像模式：释放当前单应用虚拟显示，恢复镜像投屏
-     */
-    private void switchToMirrorMode() {
-        try {
-            // 释放单应用虚拟显示
-            if (State.displaylinkState.getVirtualDisplay() != null) {
-                State.displaylinkState.destroy();
-            }
-            State.lastSingleAppDisplay = 0;
-
-            // 恢复宽高比
-            CreateVirtualDisplay.restoreAspectRatio();
-            
-            // 恢复输入法
-            InputRouting.moveImeToDefault();
-
-            // 保存为镜像模式
-            SharedPreferences preferences = getSharedPreferences(MirrorSettingsActivity.PREF_NAME, Context.MODE_PRIVATE);
-            preferences.edit().putBoolean(Pref.KEY_SINGLE_APP_MODE, false).apply();
-
-            State.log("已切换回镜像模式，重启中...");
-
-            // 重启应用以应用镜像模式
-            ExitAll.execute(this, true);
-        } catch (Exception e) {
-            State.log("切换镜像模式失败: " + e.getMessage());
-        }
+    private void setDiagnosticsExpanded(boolean expanded) {
+        findViewById(R.id.diagnosticsPanel).setVisibility(expanded ? View.VISIBLE : View.GONE);
+        ((Button) findViewById(R.id.diagnosticsBtn)).setText(expanded ? "运行诊断  −" : getString(R.string.cs_diagnostics_expand));
+        if (expanded) updateLogs();
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean("diagnosticsExpanded", findViewById(R.id.diagnosticsPanel).getVisibility() == View.VISIBLE);
+        outState.putLong("projectionJob", pendingProjection);
+        super.onSaveInstanceState(outState);
+    }
+
+    private void prepareRuntime() {
+        enforceFullScreen();
+        // Android binds enabled accessibility services itself.
+
+        if (WiredDisplayService.instance == null) {
+            try {
+                startForegroundService(new Intent(this, WiredDisplayService.class));
+            } catch (RuntimeException failure) {
+                State.showErrorStatus("无法启动有线服务，" + failure.getMessage());
+            }
+        }
+    }
+
+    /** Keep the existing full-screen behavior required by some vendor launchers. */
+    private void enforceFullScreen() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode()) {
+                getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                ActivityManager activityManager =
+                        (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                if (activityManager != null) {
+                    activityManager.moveTaskToFront(getTaskId(), 0);
+                }
+            }
+        } catch (RuntimeException exception) {
+            android.util.Log.w(TAG, "enforceFullScreen failed", exception);
+        }
+    }
+
+    @Override public boolean onKeyDown(int key, android.view.KeyEvent event) {
+        if (CreateVirtualDisplay.wakeOnVolumeKey(key)) return true;
+        return super.onKeyDown(key, event);
+    }
+
+    private void openTouchControls() {
+        if (ShizukuUtils.hasPermission() && Pref.getUseTouchscreen() && (State.mirrorVirtualDisplay != null || State.displaylinkState.getVirtualDisplay() != null)) {
+            VirtualDisplay virtualDisplay = State.displaylinkState.getVirtualDisplay();
+            if (virtualDisplay == null) {
+                virtualDisplay = State.mirrorVirtualDisplay;
+            }
+            if (virtualDisplay == null) {
+                State.log("没有可用的虚拟显示器，无法打开触摸屏");
+                return;
+            }
+            if (virtualDisplay.getSurface() == null || virtualDisplay.getDisplay() == null) {
+                State.log("虚拟显示器尚未准备完成，无法打开触摸屏");
+                return;
+            }
+            Intent intent = new Intent(this, TouchscreenActivity.class)
+                    .putExtra("surface", virtualDisplay.getSurface())
+                    .putExtra("display", virtualDisplay.getDisplay().getDisplayId());
+            startActivity(intent);
+            return;
+        }
+
+        if (State.lastSingleAppDisplay <= 0) {
+            State.log("没有可用的单应用显示器，无法打开触控板");
+            return;
+        }
+        TouchpadActivity.startTouchpad(this, State.lastSingleAppDisplay, false);
+    }
+
+    private void exitMirrorMode() {
+        ExitAll.execute(this, false);
+    }
+
+    private SharedPreferences preferences() {
+        return getSharedPreferences(MirrorSettingsActivity.PREF_NAME, MODE_PRIVATE);
+    }
+
+    private void pickApp() {
+        AppPicker.show(this, (pkg, label) -> {
+            preferences().edit().putString(Pref.KEY_SELECTED_APP_PACKAGE, pkg)
+                    .putString(Pref.KEY_SELECTED_APP_NAME, label).apply();
+            applyMode(true);
+        });
+    }
+
+    private void selectMode(boolean single) {
+        if (single && (Pref.getSelectedAppPackage().isEmpty() ||
+                getPackageManager().getLaunchIntentForPackage(Pref.getSelectedAppPackage()) == null)) {
+            pickApp();
+            return;
+        }
+        if (single != Pref.getSingleAppMode() || State.hasErrorStatus()) applyMode(single);
+    }
+
+    private void applyMode(boolean single) {
+        State.clearErrorStatus();
+        preferences().edit().putBoolean(Pref.KEY_SINGLE_APP_MODE, single).apply();
+        if (State.displaylinkState.getVirtualDisplay() != null) {
+            ExitAll.execute(this, true);
+            return;
+        }
+        if (MirrorDisplayMonitor.output() != null) {
+            MirrorDisplayMonitor.endSession();
+            getWindow().getDecorView().post(MirrorDisplayMonitor::rescan);
+        }
+        refresh();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         State.setCurrentActivity(this);
+        if (ShizukuUtils.hasPermission() && State.userService == null) State.bindUserService();
         refresh();
     }
 
     @Override
     protected void onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permissionResultListener);
+        if (State.getCurrentActivity() == this) {
+            State.setCurrentActivity(null);
+        }
         super.onDestroy();
-        Shizuku.removeRequestPermissionResultListener(REQUEST_PERMISSION_RESULT_LISTENER);
-        State.setCurrentActivity(null);
     }
-    
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-       
-        if (requestCode == REQUEST_CODE_MEDIA_PROJECTION) {
-            if (resultCode == RESULT_OK && data != null) {
-                State.log("用户授予了投屏权限");
-                lastCheckTime = System.currentTimeMillis(); // 记录时间戳
-                if (SunshineService.instance == null) {
-                    Intent sunshineServiceIntent = new Intent(this, SunshineService.class);
-                    sunshineServiceIntent.putExtra("data", data);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(sunshineServiceIntent);
-                    } else {
-                        startService(sunshineServiceIntent);
-                    }
-                    State.log("启动 SunshineService 服务");
-                } else {
-                    MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-                    State.setMediaProjection(mediaProjectionManager.getMediaProjection(RESULT_OK, data));
-                    State.getMediaProjection().registerCallback(new MediaProjection.Callback() {
-                        @Override
-                        public void onStop() {
-                            super.onStop();
-                            State.log("MediaProjection onStop 回调");
-                        }
-                    }, null);
-                    State.resumeJob();
-                }
-            } else {
-                State.log("用户拒绝了投屏权限");
-                refresh();
+        if (requestCode == SETTINGS) {
+            if (resultCode == RESULT_OK) applyMode(Pref.getSingleAppMode());
+            return;
+        }
+        if (requestCode != REQUEST_CODE_MEDIA_PROJECTION) {
+            return;
+        }
+        long request = pendingProjection;
+        pendingProjection = 0;
+        if (request == 0 || request != State.projectionJobId()) {
+            State.log("连接已更改，放弃过期的录屏请求");
+            refresh();
+            return;
+        }
+
+        if (resultCode == RESULT_OK && data != null) {
+            State.clearErrorStatus();
+            State.log("用户授予了投屏权限");
+            try {
+                startForegroundService(new Intent(this, WiredDisplayService.class).putExtra("data", data)
+                        .putExtra("projectionJob", request));
+            } catch (RuntimeException failure) {
+                State.showErrorStatus("录屏授权未生效，" + failure.getMessage());
                 State.resumeJob();
             }
+        } else {
+            State.showErrorStatus("未授权录屏，可重试或使用独立异屏");
+            State.resumeJob();
         }
     }
 
-    // 添加一个方法来检查服务是否在运行
-    private boolean isServiceRunning(Class<?> serviceClass) {
-        ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        for (ActivityManager.RunningServiceInfo service : manager.getRunningServices(Integer.MAX_VALUE)) {
-            if (serviceClass.getName().equals(service.service.getClassName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-    
-    // 更新日志列表的方法
     public void updateLogs() {
+        if (logRecyclerView == null || logAdapter == null) {
+            return;
+        }
+        Runnable update = () -> {
+            logAdapter.notifyDataSetChanged();
+            int lastPosition = logAdapter.getItemCount() - 1;
+            if (lastPosition >= 0) {
+                logRecyclerView.scrollToPosition(lastPosition);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            update.run();
+        } else {
+            logRecyclerView.post(update);
+        }
+    }
+
+    public boolean requestScreenCapture() {
+        long request = State.projectionJobId();
+        if (request == 0 || pendingProjection != 0) {
+            State.showErrorStatus("上一次录屏授权尚未结束，请关闭授权窗口后重新连接");
+            return false;
+        }
         try {
-            if (logAdapter != null) {
-                logAdapter.notifyDataSetChanged();
-                logRecyclerView.scrollToPosition(logAdapter.getItemCount() - 1);
-            }
-        } catch (Exception e) {
-            // ignore
+            MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+            if (manager == null) throw new IllegalStateException("没有屏幕捕获服务");
+            Intent captureIntent = Build.VERSION.SDK_INT >= 34
+                    ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : manager.createScreenCaptureIntent();
+            pendingProjection = request;
+            startActivityForResult(captureIntent, REQUEST_CODE_MEDIA_PROJECTION);
+            return true;
+        } catch (RuntimeException exception) {
+            pendingProjection = 0;
+            State.showErrorStatus("无法打开投屏授权页面，" + exception.getMessage());
+            return false;
         }
     }
 
-    public void startMediaProjectionService() {
-        MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) this.getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        if (mediaProjectionManager != null) {
-            Intent captureIntent = null;
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                captureIntent = mediaProjectionManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay());
-            } else {
-                captureIntent = mediaProjectionManager.createScreenCaptureIntent();
-            }
-            MirrorMainActivity mirrorMainActivity = State.getCurrentActivity();
-            if (mirrorMainActivity != null) {
-                mirrorMainActivity.startActivityForResult(captureIntent, MirrorMainActivity.REQUEST_CODE_MEDIA_PROJECTION);
-                TouchpadAccessibilityService.grantPermissionByClick(mirrorMainActivity);
-            }
-        } else {
-            throw new RuntimeException("无法获取 MediaProjectionManager 服务");
-        }
-    }
-
-    // 修改 updateUI 方法
-    private void updateUI(MirrorUiState state) {
-        Button switchModeBtn = findViewById(R.id.switchModeBtn);
-        if (state.errorStatusText != null) {
-            mirrorStatus.setText(state.errorStatusText);
-            settingsBtn.setVisibility(View.VISIBLE);
-            screenOffBtn.setVisibility(View.GONE);
-            touchScreenBtn.setVisibility(View.GONE);
-            if (switchModeBtn != null) switchModeBtn.setVisibility(View.GONE);
+    private void renderUi(MirrorUiState state) {
+        if (state == null || mirrorStatus == null) {
             return;
         }
-        // 根据状态设置 UI
-        mirrorStatus.setText(state.mirrorStatusText);
-        mirrorStatus.setVisibility(View.VISIBLE);
-        
-        settingsBtn.setVisibility(state.settingsBtnVisibility ? View.VISIBLE : View.GONE);
-        screenOffBtn.setText("熄屏");
-        screenOffBtn.setVisibility(state.screenOffBtnVisibility ? View.VISIBLE : View.GONE);
-        touchScreenBtn.setVisibility(state.touchScreenBtnVisibility ? View.VISIBLE : View.GONE);
-        
-        if (state.touchScreenBtnVisibility) {
-            touchScreenBtn.setText(state.touchScreenBtnText);
+        Display display = MirrorDisplayMonitor.output();
+        boolean active = state.getStatus() == MirrorUiState.Status.ACTIVE;
+        boolean single = Pref.getSingleAppMode();
+        boolean granted = ShizukuUtils.hasPermission();
+        boolean ready = State.userService != null;
+        boolean started = ShizukuUtils.hasShizukuStarted();
+        boolean bridge = State.mirrorVirtualDisplay != null || State.getDisplaylinkVirtualDisplayId() > 0;
+        statusLabel.setText(state.getStatusLabel());
+        String description = state.getMessage();
+        if (active && display != null) {
+            android.graphics.Point size = new android.graphics.Point();
+            display.getRealSize(size);
+            description = display.getName() + "  ·  " + size.x + " × " + size.y + "  ·  "
+                    + Math.round(display.getRefreshRate()) + " Hz";
         }
-
-        // 显示切换镜像模式按钮
-        if (switchModeBtn != null) {
-            switchModeBtn.setVisibility(state.switchModeBtnVisibility ? View.VISIBLE : View.GONE);
-        }
+        mirrorStatus.setText(description);
+        ((TextView) findViewById(R.id.connectionType)).setText(
+                State.getDisplaylinkVirtualDisplayId() > 0 ? "DISPLAYLINK" : getString(R.string.cs_wired_outputs));
+        Button retry = findViewById(R.id.permissionBtn);
+        retry.setVisibility(active ? View.GONE : View.VISIBLE);
+        retry.setText(display == null ? "重新检测" : "重新连接");
+        boolean canBlank = active && (ready || State.lastSingleAppDisplay > 0);
+        screenOffButton.setEnabled(canBlank);
+        screenOffButton.setAlpha(canBlank ? 1f : .5f);
+        screenOffButton.setText(active && single && (!ready || Pref.getUseBlackImage()) ? "低亮度黑屏" : getString(R.string.cs_sleep_panel));
+        touchScreenButton.setText(single && Pref.getUseTouchscreen() && bridge ? "触摸屏" : getString(R.string.cs_touchpad));
+        boolean canTouch = state.isTouchScreenVisible() && State.lastSingleAppDisplay > 0;
+        touchScreenButton.setEnabled(canTouch);
+        touchScreenButton.setAlpha(canTouch ? 1f : .5f);
+        ((TextView) findViewById(R.id.controlHint)).setText(!active ? "连接外屏后可用，异屏模式支持触控。"
+                : canBlank ? (single && (!ready || Pref.getUseBlackImage()) ? "轻触主屏退出黑屏。" : "按音量键唤醒主屏，断开连接后自动恢复。")
+                : "主屏息屏需要 Shizuku 授权。");
+        markMode(switchModeButton, !single);
+        markMode(findViewById(R.id.singleModeBtn), single);
+        ((TextView) findViewById(R.id.modeHint)).setText(single ? "外屏单独运行应用，主屏可自由操作。" : MirrorDisplayMonitor.nativeMirror ? "系统正在同步主屏画面。" : "外屏同步主屏画面，需要时会请求录屏授权。");
+        Button pick = findViewById(R.id.pickAppBtn);
+        pick.setText("副屏应用    " + preferences().getString(Pref.KEY_SELECTED_APP_NAME, "选择应用"));
+        pick.setVisibility(single ? View.VISIBLE : View.GONE);
+        ((SwitchCompat) findViewById(R.id.autoSleepSwitch)).setChecked(Pref.getAutoScreenOff());
+        ((TextView) findViewById(R.id.shizukuStatus)).setText(ready ? "已连接 · 支持硬件息屏"
+                : granted ? "已授权 · 等待服务连接" : started ? "等待授权" : "未启动 · 部分控制不可用");
+        findViewById(R.id.shizukuStatusDot).setVisibility(ready ? View.VISIBLE : View.GONE);
+        findViewById(R.id.shizukuStatusDot).setBackgroundResource(R.drawable.status_pill_connected);
+        Button authorize = findViewById(R.id.shizukuPermissionBtn);
+        authorize.setVisibility(ready ? View.GONE : View.VISIBLE);
+        authorize.setText(granted ? "重连" : started ? "授权" : getString(R.string.shizuku_guide));
+        statusIndicator.setBackgroundResource(active ? R.drawable.status_pill_connected :
+                state.getStatus() == MirrorUiState.Status.ERROR ? R.drawable.status_pill_warning : R.drawable.status_pill_idle);
     }
 
-    // 修改 refresh 方法
+    private void markMode(Button button, boolean selected) {
+        button.setSelected(selected);
+        button.setBackgroundResource(selected ? R.drawable.tile_active : R.drawable.tile_idle);
+        button.setTextColor(getColor(selected ? R.color.primary : R.color.text_primary));
+    }
+
     public void refresh() {
-        if (State.uiState.getValue().errorStatusText != null) {
+        if (State.hasErrorStatus()) {
+            renderUi(State.uiState.getValue());
             return;
         }
-        boolean singleAppMode = Pref.getSingleAppMode();
-        boolean useTouchscreen = Pref.getUseTouchscreen();
-        
-        // 更新 ViewModel 中的状态
-        boolean isScreenMirroring = State.mirrorVirtualDisplay != null || 
-                                   State.displaylinkState.getVirtualDisplay() != null || 
-                                   State.lastSingleAppDisplay != 0;
-
-        MirrorUiState newUiState = new MirrorUiState();
-
-        if (SunshineService.instance == null) {
-            newUiState.mirrorStatusText = "未获得投屏权限，请手工点击退出按钮";
-            newUiState.settingsBtnVisibility = true;
-            newUiState.screenOffBtnVisibility = false;
-            newUiState.touchScreenBtnVisibility = false;
-        } else if (isScreenMirroring) {
-            newUiState.mirrorStatusText = "投屏中，请在系统设置中为屏易连关闭省电，并在任务列表中锁定任务防止被杀。如果没有 shizuku 权限可能无法触摸";
-            newUiState.settingsBtnVisibility = false;
-            newUiState.screenOffBtnVisibility = ShizukuUtils.hasPermission();
-            newUiState.touchScreenBtnVisibility = singleAppMode;
-            newUiState.switchModeBtnVisibility = singleAppMode; // 单应用模式时显示切换按钮
-
-            if (singleAppMode) {
-                newUiState.touchScreenBtnText = useTouchscreen ? "触摸屏" : "触控板";
-            }
+        boolean active = State.isProjecting();
+        if (active) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (active) {
+            State.publishUiState(MirrorUiState.active(State.lastSingleAppDisplay > 0,
+                    ShizukuUtils.hasPermission(), Pref.getUseTouchscreen()));
+        } else if (pendingProjection != 0 && pendingProjection == State.projectionJobId()) {
+            State.publishUiState(MirrorUiState.waitingForPermission());
+        } else if (MirrorDisplayMonitor.output() != null) {
+            State.publishUiState(MirrorUiState.idle("已检测到外屏，可重新连接。"));
         } else {
-            newUiState.mirrorStatusText = "请连接屏幕，如果接口是USB2.0的手机需要Displaylink扩展坞或者Moonlight无线投屏";
-            try {
-                for (String ip : SunshineService.getAllWifiIpAddresses(this)) {
-                    newUiState.mirrorStatusText += "\n";
-                    newUiState.mirrorStatusText += ip;
-                }
-            } catch(Throwable e) {
-                // ignore
-            }
-            newUiState.settingsBtnVisibility = true;
-            newUiState.screenOffBtnVisibility = false;
-            newUiState.touchScreenBtnVisibility = false;
+            State.publishUiState(MirrorUiState.idle("接入 Type-C 视频线或 HDMI 转接器后自动连接。"));
         }
-
-        State.uiState.setValue(newUiState);
     }
 }

@@ -34,7 +34,7 @@
             android:id="@+id/btnBind"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="绑定"
+            android:text="@string/cs_bind_device"
             android:layout_marginStart="8dp"/>
     </LinearLayout>
 

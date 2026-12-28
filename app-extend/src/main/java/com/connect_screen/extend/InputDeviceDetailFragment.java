@@ -23,7 +23,6 @@ import com.connect_screen.extend.job.BindInputToDisplay;
 import com.connect_screen.extend.shizuku.ShizukuUtils;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 public class InputDeviceDetailFragment extends Fragment {
@@ -71,7 +70,7 @@ public class InputDeviceDetailFragment extends Fragment {
                 device.getProductId(),
                 device.getVendorId(),
                 device.getDescriptor(),
-                device.isExternal() ? "是" : "否",
+                com.connect_screen.extend.InputDeviceCompat.isExternal(device) ? "是" : "否",
                 getDeviceSources(device)
             );
             tvDeviceDetails.setText(details);
@@ -88,17 +87,31 @@ public class InputDeviceDetailFragment extends Fragment {
     }
 
     private void initializeDisplaySpinner() {
-        DisplayManager displayManager = (DisplayManager) requireContext().getSystemService(Context.DISPLAY_SERVICE);
-        Display[] displays = displayManager.getDisplays();
-        displayList = Arrays.asList(displays);
+        Context context = getContext();
+        if (context == null || spinnerDisplays == null) {
+            return;
+        }
+        DisplayManager displayManager =
+                (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        displayList = new ArrayList<>();
+        if (displayManager != null) {
+            Display[] displays = displayManager.getDisplays();
+            if (displays != null) {
+                for (Display display : displays) {
+                    if (display != null) {
+                        displayList.add(display);
+                    }
+                }
+            }
+        }
 
         List<String> displayNames = new ArrayList<>();
-        for (Display display : displays) {
+        for (Display display : displayList) {
             displayNames.add("显示器 " + display.getDisplayId() + " (" + display.getName() + ")");
         }
 
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-            requireContext(),
+            context,
             android.R.layout.simple_spinner_item,
             displayNames
         );
@@ -107,16 +120,26 @@ public class InputDeviceDetailFragment extends Fragment {
     }
 
     private void setupBindButton() {
+        if (btnBind == null) {
+            return;
+        }
         btnBind.setOnClickListener(v -> {
+            Context context = getContext();
+            if (context == null) {
+                return;
+            }
             if (!ShizukuUtils.hasShizukuStarted()) {
-                Toast.makeText(requireContext(), "需要安装 shizuku", Toast.LENGTH_SHORT).show();
+                Toast.makeText(context, "需要安装 shizuku", Toast.LENGTH_SHORT).show();
                 return;
             }
             int selectedPosition = spinnerDisplays.getSelectedItemPosition();
-            if (selectedPosition != -1 && selectedPosition < displayList.size()) {
+            if (displayList != null && selectedPosition >= 0
+                    && selectedPosition < displayList.size()) {
                 Display selectedDisplay = displayList.get(selectedPosition);
                 // 这里只绑定当前设备
-                State.startNewJob(new BindInputToDisplay(device,selectedDisplay));
+                if (device != null && selectedDisplay != null) {
+                    State.startNewJob(new BindInputToDisplay(device, selectedDisplay));
+                }
             }
         });
     }
@@ -132,4 +155,4 @@ public class InputDeviceDetailFragment extends Fragment {
         
         return TextUtils.join(", ", sources);
     }
-} 
+}

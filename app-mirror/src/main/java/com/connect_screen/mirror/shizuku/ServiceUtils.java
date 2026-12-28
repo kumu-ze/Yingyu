@@ -45,22 +45,48 @@ public class ServiceUtils {
     private static IPackageManager packageManager;
     private static IAudioService audioManager;
 
-    private static void initWithShizuku() {
+    private static synchronized void initWithShizuku() {
         if (!ShizukuUtils.hasPermission()) {
+            activityTaskManager = null;
+            activityManager = null;
+            windowManager = null;
+            displayManager = null;
+            inputManager = null;
+            permissionManager = null;
+            packageManager = null;
+            audioManager = null;
             return;
         }
-        activityTaskManager = IActivityTaskManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService("activity_task")));
-        activityManager = IActivityManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.ACTIVITY_SERVICE)));
-        windowManager = IWindowManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.WINDOW_SERVICE)));
-        displayManager = IDisplayManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.DISPLAY_SERVICE)));
-        inputManager = IInputManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.INPUT_SERVICE)));
+        try {
+            activityTaskManager = IActivityTaskManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService("activity_task")));
+            activityManager = IActivityManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.ACTIVITY_SERVICE)));
+            windowManager = IWindowManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.WINDOW_SERVICE)));
+            displayManager = IDisplayManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.DISPLAY_SERVICE)));
+            inputManager = IInputManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.INPUT_SERVICE)));
+        } catch (RuntimeException exception) {
+            activityTaskManager = null;
+            activityManager = null;
+            windowManager = null;
+            displayManager = null;
+            inputManager = null;
+            permissionManager = null;
+            packageManager = null;
+            audioManager = null;
+            State.log("初始化 Shizuku 系统服务失败: " + exception.getMessage());
+            return;
+        }
         try {
             permissionManager = IPermissionManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService("permissionmgr")));
-        } catch(Throwable e) {
-            // ignore;
+        } catch (RuntimeException exception) {
+            permissionManager = null;
         }
-        packageManager = IPackageManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService("package")));
-        audioManager = IAudioService.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.AUDIO_SERVICE)));
+        try {
+            packageManager = IPackageManager.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService("package")));
+            audioManager = IAudioService.Stub.asInterface(new ShizukuBinderWrapper(SystemServiceHelper.getSystemService(Context.AUDIO_SERVICE)));
+        } catch (RuntimeException exception) {
+            packageManager = null;
+            audioManager = null;
+        }
     }
 
     /**
@@ -71,16 +97,34 @@ public class ServiceUtils {
      * @return true代表正在运行，false代表服务没有正在运行
      */
     public static boolean isServiceWork(Context mContext, String serviceName) {
+        if (mContext == null || serviceName == null || serviceName.trim().isEmpty()) {
+            return false;
+        }
         boolean isWork = false;
-        ActivityManager myAM = (ActivityManager) mContext
-                .getSystemService(Context.ACTIVITY_SERVICE);
-        List<ActivityManager.RunningServiceInfo> myList = myAM.getRunningServices(40);
+        ActivityManager myAM = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
+        if (myAM == null) {
+            return false;
+        }
+        List<ActivityManager.RunningServiceInfo> myList;
+        try {
+            myList = myAM.getRunningServices(40);
+        } catch (RuntimeException exception) {
+            State.log("读取运行中服务失败: " + exception.getMessage());
+            return false;
+        }
+        if (myList == null) {
+            return false;
+        }
         if (myList.isEmpty()) {
             return false;
         }
         for (int i = 0; i < myList.size(); i++) {
-            String mName = myList.get(i).service.getClassName();
-            if (mName.equals(serviceName)) {
+            ActivityManager.RunningServiceInfo serviceInfo = myList.get(i);
+            if (serviceInfo == null || serviceInfo.service == null) {
+                continue;
+            }
+            String mName = serviceInfo.service.getClassName();
+            if (serviceName.equals(mName)) {
                 isWork = true;
                 break;
             }
@@ -89,8 +133,15 @@ public class ServiceUtils {
     }
 
     public static int startActivity(Intent intent, ActivityOptions options) {
+        if (intent == null || options == null) {
+            return -1;
+        }
         if (activityManager == null) {
             initWithShizuku();
+        }
+        if (activityManager == null) {
+            State.log("Shizuku Activity 服务不可用");
+            return -1;
         }
 
         try {
@@ -113,15 +164,45 @@ public class ServiceUtils {
         }
     }
 
-    public static void launchPackage(Context context, String packageName, int targetDisplayId) {
-        DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
-        Display display = displayManager.getDisplay(targetDisplayId);
-        if (display == null) {
-            return;
+    public static boolean launchPackage(Context context, String packageName, int targetDisplayId) {
+        if (context == null || packageName == null || packageName.trim().isEmpty()) {
+            State.log("请先选择要在副屏打开的应用");
+            return false;
         }
-        _launchPackage(context, packageName, targetDisplayId);
-        if (android.os.Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-            _launchPackage(context, packageName, targetDisplayId);
+        DisplayManager dm = context.getSystemService(DisplayManager.class);
+        Display display = dm == null ? null : dm.getDisplay(targetDisplayId);
+        if (display == null || !display.isValid()) {
+            State.log("目标显示器已断开");
+            return false;
+        }
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(packageName);
+        if (launch == null || launch.getComponent() == null) {
+            State.log("找不到可启动的应用，请重新选择");
+            return false;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId);
+        boolean started = false;
+        if (ShizukuUtils.hasPermission()) {
+            try {
+                ActivityOptionsHidden hidden = Refine.unsafeCast(options);
+                hidden.setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN);
+                int result = startActivity(launch, options);
+                // START_ABORTED and other non-fatal refusals are also positive.
+                started = result >= 0 && result < 100;
+                State.log("副屏启动返回 " + result + "，目标 " + targetDisplayId);
+            } catch (Exception | LinkageError failure) {
+                State.log("全屏启动不可用，转用系统启动方式，" + failure.getClass().getSimpleName());
+            }
+        }
+        if (!started) {
+            try {
+                ActivityOptions standard = ActivityOptions.makeBasic().setLaunchDisplayId(targetDisplayId);
+                context.startActivity(launch, standard.toBundle());
+            } catch (RuntimeException failure) {
+                State.log("无法在目标屏打开应用，" + failure.getMessage());
+                return false;
+            }
         }
         try {
             Intent serviceIntent = new Intent(context, FloatingButtonService.class);
@@ -133,74 +214,22 @@ public class ServiceUtils {
         if (targetDisplayId != Display.DEFAULT_DISPLAY) {
             State.lastSingleAppDisplay = targetDisplayId;
         }
-    }
-    public static void _launchPackage(Context context, String packageName, int targetDisplayId) {
-        if (ShizukuUtils.hasPermission()) {
-            launchAppWithShizuku(packageName, context, targetDisplayId);
-            return;
-        }
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                launchAppNormally(packageName, context, targetDisplayId);
-            } else {
-                if (State.getDisplaylinkVirtualDisplayId() == targetDisplayId) {
-                    launchAppWithShizuku(packageName, context, targetDisplayId);
-                } else {
-                    launchAppNormally(packageName, context, targetDisplayId);
-                }
-            }
-        } catch (Exception e) {
-            if (ShizukuUtils.hasPermission()) {
-                launchAppWithShizuku(packageName, context, targetDisplayId);
-            } else {
-                Toast.makeText(context, "启动应用失败，该屏幕需要 shizuku 授权", Toast.LENGTH_SHORT).show();
-                State.log("启动应用失败，该屏幕需要 shizuku 授权: " + e);
-            }
-        }
-    }
-
-    private static void launchAppNormally(String packageName, Context context, int targetDisplayId) {
-        PackageManager packageManager = context.getPackageManager();
-        Intent launchIntent = packageManager.getLaunchIntentForPackage(packageName);
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            options.setLaunchDisplayId(targetDisplayId);
-            context.startActivity(launchIntent, options.toBundle());
+        if (!State.isJobRunning() && ShizukuUtils.hasPermission()) {
             State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
         }
-    }
-
-    private static void launchAppWithShizuku(String packageName, Context context, int targetDisplayId) {
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            PackageManager packageManager = context.getPackageManager();
-            ComponentName componentName = packageManager.getLaunchIntentForPackage(packageName).getComponent();
-            intent.setComponent(componentName);
-            intent.setPackage(packageName);
-            ActivityOptions options = ActivityOptions.makeBasic();
-            options.setLaunchDisplayId(targetDisplayId);
-            ActivityOptionsHidden optionsHidden = Refine.unsafeCast(options);
-            optionsHidden.setLaunchWindowingMode(WINDOWING_MODE_FULLSCREEN);
-            int result = ServiceUtils.startActivity(intent, options);
-            if (result < 0) {
-                Toast.makeText(context, "使用 Shizuku 启动应用失败", Toast.LENGTH_SHORT).show();
-                State.log("使用 Shizuku 启动应用失败，返回值: " + result);
-            } else {
-                State.log("使用 Shizuku 启动应用成功: " + packageName);
-            }
-            State.startNewJob(new BindAllExternalInputToDisplay(targetDisplayId));
-        } catch (Exception e) {
-            Toast.makeText(context, "使用 Shizuku 启动应用失败", Toast.LENGTH_SHORT).show();
-            State.log("使用 Shizuku 启动应用失败: " + e.getMessage());
-        }
+        return true;
     }
 
     public static int callPendingIntent(PendingIntent pendingIntent, ActivityOptions options, int displayId) {
+        if (pendingIntent == null || options == null) {
+            return -1;
+        }
         if (activityManager == null) {
-            throw new IllegalStateException("ServiceUtils 未初始化，请先调用 initWithShizuku()");
+            initWithShizuku();
+        }
+        if (activityManager == null) {
+            State.log("Shizuku Activity 服务不可用");
+            return -1;
         }
 
         try {
@@ -268,9 +297,18 @@ public class ServiceUtils {
     }
 
     public static void launchActivity(Context context, Class<?> activityClass, int targetDisplayId) {
+        if (context == null || activityClass == null) {
+            State.log("启动活动失败：上下文或活动类为空");
+            return;
+        }
         DisplayManager displayManager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        if (displayManager == null) {
+            State.log("启动活动失败：无法获取显示器服务");
+            return;
+        }
         Display display = displayManager.getDisplay(targetDisplayId);
         if (display == null) {
+            State.log("启动活动失败：目标显示器不存在，displayId=" + targetDisplayId);
             return;
         }
         _launchActivity(context, activityClass, targetDisplayId);
@@ -283,6 +321,9 @@ public class ServiceUtils {
     }
 
     private static void _launchActivity(Context context, Class<?> activityClass, int targetDisplayId) {
+        if (context == null || activityClass == null) {
+            return;
+        }
         if (ShizukuUtils.hasPermission()) {
             launchActivityWithShizuku(context, activityClass, targetDisplayId);
             return;
@@ -307,6 +348,9 @@ public class ServiceUtils {
     }
 
     private static void launchActivityNormally(Context context, Class<?> activityClass, int targetDisplayId) {
+        if (context == null || activityClass == null) {
+            return;
+        }
         Intent launchIntent = new Intent(context, activityClass);
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ActivityOptions options = ActivityOptions.makeBasic();
@@ -315,6 +359,9 @@ public class ServiceUtils {
     }
 
     private static void launchActivityWithShizuku(Context context, Class<?> activityClass, int targetDisplayId) {
+        if (context == null || activityClass == null) {
+            return;
+        }
         try {
             Intent intent = new Intent(context, activityClass);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

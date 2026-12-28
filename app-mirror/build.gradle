@@ -5,36 +5,61 @@ plugins {
 
 android {
     namespace 'com.connect_screen.mirror'
-    compileSdk 34
+    compileSdk 35
+    buildToolsVersion '35.0.0'
 
     defaultConfig {
         applicationId "com.connect_screen.mirror"
+        buildConfigField "boolean", "DISPLAYLINK", "true"
         minSdk 28
         targetSdk 34
-        versionCode 200
-        versionName "2.0"
+        versionCode 304
+        versionName "3.0.4"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            ndkVersion "28.0.13004108"
-           abiFilters "arm64-v8a", "armeabi-v7a"
-        }
-
-        externalNativeBuild {
-            cmake {
-                cppFlags ''
-            }
+            abiFilters "arm64-v8a", "armeabi-v7a"
         }
     }
 
     buildTypes {
+        direct {
+            initWith debug
+            debuggable false
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['debug']
+            buildConfigField "boolean", "DISPLAYLINK", "false"
+            versionNameSuffix "-direct"
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     
+    sourceSets {
+        // The direct APK contains no vendor native code, so it also works on 16 KB devices.
+        main.jniLibs.srcDirs = []
+        main.assets.srcDirs = []
+        [debug, release].each {
+            it.jniLibs.srcDir 'src/main/jniLibs'
+            it.assets.srcDir 'src/main/assets'
+            it.manifest.srcFile 'src/displaylink/AndroidManifest.xml'
+        }
+        main.java.srcDir '../shared/src/main/java'
+        main.res.srcDir '../shared/src/main/res'
+        test.java.srcDir '../shared/src/test/java'
+    }
+
+    packaging {
+        jniLibs.excludes += ['**/libopenxr_loader.so', '**/libXlorie.so', '**/libXRio.so']
+    }
+
+    androidResources {
+        ignoreAssetsPattern = "*.apk"
+    }
+
     buildFeatures {
         aidl true
         buildConfig true
@@ -45,18 +70,12 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
-    externalNativeBuild {
-        cmake {
-            path "src/main/cpp/CMakeLists.txt"
-            version "3.22.1"
-        }
-    }
+
 }
 
 dependencies {
     implementation project(':hidden-api-stub')
     
-    implementation "com.github.topjohnwu.libsu:core:6.0.0"
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.fragment:fragment:1.6.2'
     implementation 'androidx.core:core-ktx:1.8.0'
@@ -71,11 +90,11 @@ dependencies {
     implementation 'dev.rikka.shizuku:provider:13.1.5'
     implementation 'dev.rikka.tools.refine:runtime:4.4.0'
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3'
-    implementation 'org.nanohttpd:nanohttpd:2.3.1'
-    implementation 'org.bouncycastle:bcprov-jdk15on:1.68'
-    implementation 'com.google.zxing:core:3.5.2'
-    implementation 'org.jmdns:jmdns:3.5.8'
     implementation "androidx.lifecycle:lifecycle-viewmodel:2.6.2"
     implementation "androidx.lifecycle:lifecycle-livedata:2.6.2"
     implementation "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2"
-} 
+}
+
+if (project.hasProperty('uiChecks')) {
+    apply from: rootProject.file('scripts/ui-checks.gradle')
+}

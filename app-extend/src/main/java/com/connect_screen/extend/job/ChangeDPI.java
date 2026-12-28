@@ -33,27 +33,24 @@ public class ChangeDPI implements Job {
         if (!sleep1) {
             sleep1 = true;
             IWindowManager wm = ServiceUtils.getWindowManager();
+            if (wm == null) {
+                State.log("无法连接窗口服务，无法修改 DPI");
+                return;
+            }
             wm.setForcedDisplayDensityForUser(displayId, dpi, 0);
-            
-            new Thread(() -> {
-                try {
-                    Thread.sleep(500);
-                    Activity activity = State.currentActivity.get();
-                    if (activity != null) {
-                        activity.runOnUiThread(() -> {
-                            State.resumeJob();
-                        });
-                    }
-                } catch (InterruptedException e) {
-                    // ignore
-                }
-            }).start();
+
+            State.resumeJobLater(500);
             throw new YieldException("500ms后弹窗确认");
         }
 
         if (!requestedConfirmation) {
             requestedConfirmation = true;
-            dialog = new AlertDialog.Builder(State.currentActivity.get())
+            Activity activity = State.getCurrentActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                restoreDpi();
+                return;
+            }
+            dialog = new AlertDialog.Builder(activity)
                 .setTitle("修改DPI")
                 .setMessage(String.format("是否将DPI从 %d 修改为 %d?", oldDpi, dpi))
                 .setPositiveButton("确定", (dialog, which) -> {
@@ -68,14 +65,16 @@ public class ChangeDPI implements Job {
             timeoutThread = new Thread(() -> {
                 try {
                     Thread.sleep(5000);
-                    Activity activity = State.currentActivity.get();
-                    if (activity != null) {
-                        activity.runOnUiThread(() -> {
+                    Activity currentActivity = State.getCurrentActivity();
+                    if (currentActivity != null) {
+                        currentActivity.runOnUiThread(() -> {
                             if (dialog != null && dialog.isShowing()) {
                                 dialog.dismiss();
                             }
                             State.resumeJob();
                         });
+                    } else {
+                        State.resumeJob();
                     }
                 } catch (InterruptedException e) {
                     // ignore
@@ -85,11 +84,24 @@ public class ChangeDPI implements Job {
             throw new YieldException("等待确认新的DPI");
         }
 
-        timeoutThread.interrupt();
+        if (timeoutThread != null) {
+            timeoutThread.interrupt();
+        }
         if (!confirmed) {
             State.log("恢复DPI");
-            dialog.dismiss();
-            ServiceUtils.getWindowManager().setForcedDisplayDensityForUser(displayId, oldDpi, 0);
+            if (dialog != null && dialog.isShowing()) {
+                dialog.dismiss();
+            }
+            restoreDpi();
         }
+    }
+
+    private void restoreDpi() {
+        IWindowManager wm = ServiceUtils.getWindowManager();
+        if (wm == null) {
+            State.log("无法连接窗口服务，无法恢复 DPI");
+            return;
+        }
+        wm.setForcedDisplayDensityForUser(displayId, oldDpi, 0);
     }
 }

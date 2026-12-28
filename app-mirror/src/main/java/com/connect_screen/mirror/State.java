@@ -11,7 +11,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.RemoteException;
 import android.util.Log;
 
 import androidx.lifecycle.MutableLiveData;
@@ -20,13 +19,11 @@ import com.connect_screen.mirror.job.Job;
 import com.connect_screen.mirror.job.YieldException;
 import com.connect_screen.mirror.shizuku.IUserService;
 import com.connect_screen.mirror.shizuku.ShizukuUtils;
-import com.connect_screen.mirror.shizuku.SurfaceControl;
 import com.connect_screen.mirror.shizuku.UserService;
-import com.topjohnwu.superuser.Shell;
-import com.topjohnwu.superuser.ShellUtils;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,27 +32,32 @@ import rikka.shizuku.Shizuku;
 
 public class State {
     // 弱引用保存当前的 MainActivity 实例
-    private static WeakReference<MirrorMainActivity> currentActivity = new WeakReference<>(null);
-    public static final MutableLiveData<MirrorUiState> uiState = new MutableLiveData<>(new MirrorUiState());
+    private static volatile WeakReference<MirrorMainActivity> currentActivity =
+            new WeakReference<>(null);
+    public static final MutableLiveData<MirrorUiState> uiState =
+            new MutableLiveData<>(MirrorUiState.idle(""));
     public static FloatingButtonService floatingButtonService;
-    public static String serverUuid;
     private static Job currentJob;
-    public static List<String> logs = new ArrayList<>();
+    private static long nextJobId;
+    private static final int MAX_LOG_LINES = 300;
+    public static final List<String> logs = Collections.synchronizedList(new ArrayList<>());
+    private static volatile boolean errorStatusVisible;
     public static DisplaylinkState displaylinkState = new DisplaylinkState();
-    private static MediaProjection mediaProjection;
-    public static MediaProjection mediaProjectionInUse;
+    private static volatile MediaProjection mediaProjection;
+    public static volatile MediaProjection mediaProjectionInUse;
     public static int lastSingleAppDisplay;
     public static String displaylinkDeviceName;
-    public static VirtualDisplay mirrorVirtualDisplay;
+    public static volatile VirtualDisplay mirrorVirtualDisplay;
     public static Activity isInPureBlackActivity = null;
     public static volatile IUserService userService;
-    public static Set<String> discoveredConnectScreenClients = new HashSet<>();
+    private static volatile boolean userServiceBound;
 
     public static MirrorMainActivity getCurrentActivity() {
-        if (currentActivity == null) {
+        WeakReference<MirrorMainActivity> reference = currentActivity;
+        if (reference == null) {
             return null;
         }
-        return currentActivity.get();
+        return reference.get();
     }
 
     public static void setCurrentActivity(MirrorMainActivity activity) {
@@ -65,102 +67,118 @@ public class State {
     public static final ServiceConnection userServiceConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName componentName, IBinder binder) {
-            State.log("user service connected");
-            State.userService = IUserService.Stub.asInterface(binder);
-            if (State.currentActivity != null && State.currentActivity.get() != null) {
-                MirrorMainActivity context = State.currentActivity.get();
+            IUserService connectedService = binder == null
+                    ? null : IUserService.Stub.asInterface(binder);
+            if (connectedService == null) {
+                State.userServiceBound = false;
+                State.log("user service 连接失败：收到空 binder");
+                return;
+            }
+            State.userService = connectedService;
+            State.userServiceBound = true;
+            State.log("Shizuku 控制服务已连接");
+            com.connect_screen.mirror.job.CreateVirtualDisplay.onPowerServiceReady();
+            MirrorMainActivity context = State.getCurrentActivity();
+            if (context != null) {
                 context.runOnUiThread(() -> {
-                    State.resumeJob();
+                    if (currentJob instanceof com.connect_screen.mirror.job.AcquireShizuku) State.resumeJob();
                 });
             }
-            SharedPreferences preferences = Pref.getPreferences();
-            if (preferences != null && preferences.getInt("AUTO_GRANT_PERMISSION", 0) != BuildConfig.VERSION_CODE) {
-                preferences.edit().putInt("AUTO_GRANT_PERMISSION", BuildConfig.VERSION_CODE).apply();
-                State.log("授予媒体投影权限和悬浮窗权限");
-                try {
-                    State.userService.executeCommand("appops set com.connect_screen.mirror PROJECT_MEDIA allow");
-                    State.userService.executeCommand("appops set com.connect_screen.mirror SYSTEM_ALERT_WINDOW allow");
-                } catch (Throwable e) {
-                    // ignorepp
-                }
-            }
+            State.refreshMainActivity();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName componentName) {
-            State.log("user service disconnected");
+            State.userService = null;
+            State.userServiceBound = false;
+            State.log("Shizuku 控制服务已断开");
+            State.refreshMainActivity();
+            mainHandler.postDelayed(() -> {
+                if (WiredDisplayService.instance != null && ShizukuUtils.hasPermission()) bindUserService();
+            }, 1000);
         }
     };
 
-    public static Shizuku.UserServiceArgs userServiceArgs = new Shizuku.UserServiceArgs(new ComponentName(BuildConfig.APPLICATION_ID, UserService.class.getName()))
+    public static final Shizuku.UserServiceArgs userServiceArgs = new Shizuku.UserServiceArgs(new ComponentName(BuildConfig.APPLICATION_ID, UserService.class.getName()))
             .daemon(true)
-            .tag("temp7")
+            .tag("wired-mirror")
             .processNameSuffix("connect-screen")
             .debuggable(false)
             .version(BuildConfig.VERSION_CODE);
 
-    private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public static boolean isJobRunning() {
+    public static synchronized boolean isJobRunning() {
         return currentJob != null;
-    }   
+    }
 
-    public static void startNewJob(Job job) {
+    public static synchronized void cancelJob(Class<? extends Job> type) {
+        if (type.isInstance(currentJob)) currentJob = null;
+    }
+
+    public static synchronized long projectionJobId() {
+        return currentJob instanceof com.connect_screen.mirror.job.ProjectViaMirror
+                || currentJob instanceof com.connect_screen.mirror.job.ProjectViaDisplaylink ? nextJobId : 0;
+    }
+
+    public static synchronized void startNewJob(Job job) {
+        if (job == null) {
+            return;
+        }
         if (currentJob != null) {
-            if (currentActivity != null && currentActivity.get() != null) {
-                State.log("当前任务 " + currentJob.getClass().getSimpleName() + " 正在进行中");
-            }
+            State.log("当前任务 " + currentJob.getClass().getSimpleName() + " 正在进行中");
             return;
         }
         currentJob = job;
-        try {
-            State.log("开始任务 " + job.getClass().getSimpleName());
-            currentJob.start();
-            State.log("任务 " + job.getClass().getSimpleName() + " 完成");
-            currentJob = null;
-        } catch (YieldException e) {
-            State.log("任务 " + job.getClass().getSimpleName() + " 暂停, " + e.getMessage());
-        } catch (RuntimeException e) {
-            State.log("任务 " + job.getClass().getSimpleName() + " 启动失败");
-            String stackTrace = android.util.Log.getStackTraceString(e);
-            State.log("堆栈跟踪: " + stackTrace);
-            currentJob = null;
-        }
+        nextJobId++;
+        runCurrentJob("开始任务");
     }
 
-    public static void resumeJob() {
+    public static synchronized void resumeJob() {
         if (currentJob == null) {
             return;
         }
+        runCurrentJob("恢复任务");
+    }
+
+    private static void runCurrentJob(String action) {
+        Job job = currentJob;
+        if (job == null) {
+            return;
+        }
+
         try {
-            State.log("恢复任务 " + currentJob.getClass().getSimpleName());
-            currentJob.start();
-            State.log("任务 " + currentJob.getClass().getSimpleName() + " 完成");
+            State.log(action + " " + job.getClass().getSimpleName());
+            job.start();
+            State.log("任务 " + job.getClass().getSimpleName() + " 完成");
             currentJob = null;
-        } catch (YieldException e) {
-            State.log("任务 " + currentJob.getClass().getSimpleName() + " 暂停, " + e.getMessage());
-        } catch (RuntimeException e) {
-            State.log("任务 " + currentJob.getClass().getSimpleName() + " 恢复失败");
-            String stackTrace = android.util.Log.getStackTraceString(e);
-            State.log("堆栈跟踪: " + stackTrace);
+        } catch (YieldException exception) {
+            State.log("任务 " + job.getClass().getSimpleName() + " 暂停, " + exception.getMessage());
+        } catch (RuntimeException exception) {
+            State.log("任务 " + job.getClass().getSimpleName() + " 失败");
+            State.log("堆栈跟踪: " + Log.getStackTraceString(exception));
             currentJob = null;
+        } finally {
+            refreshMainActivity();
         }
     }
 
     public static void resumeJobLater(long delayMillis) {
-        if (currentActivity.get() != null) {
-            mainHandler.postDelayed(() -> {
-                resumeJob();
-            }, delayMillis);
-        }
+        mainHandler.postDelayed(State::resumeJob, Math.max(0L, delayMillis));
     }
 
     public static void log(String message) {
-        logs.add(message);
-        Log.i("ConnectScreen", message);
-        if (currentActivity != null && currentActivity.get() != null) {
-            IMainActivity  mainActivity = (IMainActivity) currentActivity.get();
-            mainActivity.updateLogs();
+        String safeMessage = message == null ? "" : message;
+        synchronized (logs) {
+            logs.add(safeMessage);
+            while (logs.size() > MAX_LOG_LINES) {
+                logs.remove(0);
+            }
+        }
+        Log.i("ConnectScreen", safeMessage);
+        MirrorMainActivity activity = getCurrentActivity();
+        if (activity != null) {
+            activity.runOnUiThread(activity::updateLogs);
         }
     }
 
@@ -168,9 +186,9 @@ public class State {
         return mediaProjection;
     }
 
-    public static void setMediaProjection(MediaProjection newMediaProjection) {
+    public static synchronized void setMediaProjection(MediaProjection newMediaProjection) {
         if (newMediaProjection == null) {
-            Log.d("State", "MediaProjection used");
+            Log.d("State", "MediaProjection released");
             mediaProjection = null;
         } else {
             Log.d("State", "MediaProjection acquired");
@@ -179,55 +197,125 @@ public class State {
         }
     }
 
+    /** Clear only the authorization token that the caller actually consumed. */
+    public static synchronized void clearMediaProjectionIfSame(MediaProjection expected) {
+        if (expected != null && mediaProjection == expected) {
+            mediaProjection = null;
+            Log.d("State", "MediaProjection consumed");
+        }
+    }
+
     public static int getDisplaylinkVirtualDisplayId() {
-        if (displaylinkState.getVirtualDisplay() == null) {
+        if (displaylinkState == null) {
             return -1;
         }
-        return displaylinkState.getVirtualDisplay().getDisplay().getDisplayId();
+        VirtualDisplay display = displaylinkState.getVirtualDisplay();
+        if (display == null) {
+            return -1;
+        }
+        try {
+            android.view.Display actualDisplay = display.getDisplay();
+            return actualDisplay == null ? -1 : actualDisplay.getDisplayId();
+        } catch (RuntimeException exception) {
+            return -1;
+        }
     }
 
     public static int getMirrorVirtualDisplayId() {
-        if (mirrorVirtualDisplay == null) {
+        VirtualDisplay display = mirrorVirtualDisplay;
+        if (display == null) {
             return -1;
         }
-        return mirrorVirtualDisplay.getDisplay().getDisplayId();
+        try {
+            android.view.Display actualDisplay = display.getDisplay();
+            return actualDisplay == null ? -1 : actualDisplay.getDisplayId();
+        } catch (RuntimeException exception) {
+            return -1;
+        }
     }
 
-    public static void unbindUserService() {
+    public static synchronized void unbindUserService() {
+        if (!userServiceBound && userService == null) {
+            return;
+        }
         try {
             Shizuku.unbindUserService(State.userServiceArgs, userServiceConnection, false); // 解绑用户服务
+        } catch (RuntimeException exception) {
+            Log.w("State", "解绑 user service 失败", exception);
+        } finally {
+            userServiceBound = false;
             State.userService = null;
-        } catch (Exception e) {
-            // ignore
         }
+    }
+
+    public static boolean isProjecting() {
+        return com.connect_screen.mirror.job.MirrorDisplayMonitor.nativeMirror
+                || mirrorVirtualDisplay != null || getDisplaylinkVirtualDisplayId() > 0 || lastSingleAppDisplay > 0;
     }
 
     public static void refreshMainActivity() {
-        MirrorMainActivity mirrorMainActivity = currentActivity.get();
+        WiredDisplayService service = WiredDisplayService.instance;
+        if (service != null) service.updateWakeLock();
+        MirrorMainActivity mirrorMainActivity = getCurrentActivity();
         if (mirrorMainActivity != null) {
             mirrorMainActivity.runOnUiThread(mirrorMainActivity::refresh);
         }
     }
 
     public static void showErrorStatus(String msg) {
-        State.log(msg);
-        MirrorUiState newUiState = new MirrorUiState();
-        newUiState.errorStatusText = msg;
-        State.uiState.setValue(newUiState);
+        String safeMessage = msg == null || msg.trim().isEmpty() ? "发生未知错误。" : msg;
+        errorStatusVisible = true;
+        State.log(safeMessage);
+        publishUiState(MirrorUiState.error(safeMessage));
+    }
+
+    public static boolean hasErrorStatus() {
+        return errorStatusVisible;
+    }
+
+    public static void clearErrorStatus() {
+        errorStatusVisible = false;
+    }
+
+    public static void publishUiState(MirrorUiState state) {
+        if (state == null) {
+            return;
+        }
+        Runnable update = () -> {
+            // Ignore stale non-error states that were queued before a failure was reported.
+            if (state.getStatus() != MirrorUiState.Status.ERROR && errorStatusVisible) {
+                return;
+            }
+            uiState.setValue(state);
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            update.run();
+        } else {
+            mainHandler.post(update);
+        }
     }
 
     public static Context getContext() {
-        if (currentActivity != null && currentActivity.get() != null) {
-            return currentActivity.get();
+        MirrorMainActivity activity = getCurrentActivity();
+        if (activity != null) {
+            return activity;
         }
-        if (SunshineService.instance != null) {
-            return SunshineService.instance;
+        if (WiredDisplayService.instance != null) {
+            return WiredDisplayService.instance;
         }
         return null;
     }
 
-    public static void bindUserService() {
-        Shizuku.peekUserService(State.userServiceArgs, State.userServiceConnection);
-        Shizuku.bindUserService(State.userServiceArgs, State.userServiceConnection);
+    public static synchronized void bindUserService() {
+        if (userServiceBound || userService != null) {
+            return;
+        }
+        userServiceBound = true;
+        try {
+            Shizuku.bindUserService(State.userServiceArgs, State.userServiceConnection);
+        } catch (RuntimeException exception) {
+            userServiceBound = false;
+            State.log("绑定 user service 失败: " + exception.getMessage());
+        }
     }
 }

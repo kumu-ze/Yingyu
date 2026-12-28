@@ -36,29 +36,26 @@ public class ChangeResolution implements Job {
         if (!sleep1) {
             sleep1 = true;
             IWindowManager wm = ServiceUtils.getWindowManager();
+            if (wm == null) {
+                State.log("无法连接窗口服务，无法修改分辨率");
+                return;
+            }
             Point baseSize = new Point();
             wm.getBaseDisplaySize(displayId, baseSize);
             oldWidth = baseSize.x;
             oldHeight = baseSize.y;
             wm.setForcedDisplaySize(displayId, width, height);
-            new Thread(() -> {
-                try {
-                    Thread.sleep(2000);
-                    Activity activity = State.currentActivity.get();
-                    if (activity != null) {
-                        activity.runOnUiThread(() -> {
-                            State.resumeJob();
-                        });
-                    }
-                } catch (InterruptedException e) {
-                    // ignore
-                }
-            }).start();
+            State.resumeJobLater(2000);
             throw new YieldException("2000ms后弹窗确认");
         }
         if (!requestedConfirmation) {
             requestedConfirmation = true;
-            dialog = new AlertDialog.Builder(State.currentActivity.get())
+            Activity activity = State.getCurrentActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                restoreResolution();
+                return;
+            }
+            dialog = new AlertDialog.Builder(activity)
             .setTitle("修改分辨率")
             .setMessage(String.format("是否将分辨率从 %dx%d 修改为 %dx%d?", oldWidth, oldHeight, width, height))
             .setPositiveButton("确定", (dialog, which) -> {
@@ -72,14 +69,16 @@ public class ChangeResolution implements Job {
             timeoutThread = new Thread(() -> {
                 try {
                     Thread.sleep(5000);
-                    Activity activity = State.currentActivity.get();
-                    if (activity != null) {
-                        activity.runOnUiThread(() -> {
+                    Activity currentActivity = State.getCurrentActivity();
+                    if (currentActivity != null) {
+                        currentActivity.runOnUiThread(() -> {
                             if (dialog != null && dialog.isShowing()) {
                                 dialog.dismiss();
                             }
                             State.resumeJob();
                         });
+                    } else {
+                        State.resumeJob();
                     }
                 } catch (InterruptedException e) {
                     // ignore
@@ -88,12 +87,25 @@ public class ChangeResolution implements Job {
             timeoutThread.start();
             throw new YieldException("等待确认新的分辨率");
         }
-        timeoutThread.interrupt();
+        if (timeoutThread != null) {
+            timeoutThread.interrupt();
+        }
         if (!confirmed) {
             State.log("恢复分辨率");
-            dialog.dismiss();
-            ServiceUtils.getWindowManager().setForcedDisplaySize(displayId, oldWidth, oldHeight);
+            if (dialog != null && dialog.isShowing()) {
+                dialog.dismiss();
+            }
+            restoreResolution();
         }
+    }
+
+    private void restoreResolution() {
+        IWindowManager wm = ServiceUtils.getWindowManager();
+        if (wm == null) {
+            State.log("无法连接窗口服务，无法恢复分辨率");
+            return;
+        }
+        wm.setForcedDisplaySize(displayId, oldWidth, oldHeight);
     }
 
 }

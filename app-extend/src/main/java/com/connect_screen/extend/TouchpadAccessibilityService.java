@@ -13,7 +13,6 @@ import java.util.List;
 
 import android.view.KeyEvent;
 
-import com.connect_screen.extend.shizuku.PermissionManager;
 
 public class TouchpadAccessibilityService extends AccessibilityService {
     private static TouchpadAccessibilityService instance;
@@ -30,35 +29,6 @@ public class TouchpadAccessibilityService extends AccessibilityService {
             return enabledServices.contains(serviceName);
         }
         return false;
-    }
-
-    public static void startServiceByShizuku(Context context) {
-        if(TouchpadAccessibilityService.getInstance() != null) {
-            return;
-        }
-        if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
-            // 获取现有的无障碍服务配置
-            String existingServices = Settings.Secure.getString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-
-            // 准备新的服务字符串
-            String newService = "com.connect_screen.extend/.TouchpadAccessibilityService";
-            String finalServices;
-
-            // 如果已有配置，则追加新服务；否则直接使用新服务
-            if (existingServices != null && !existingServices.isEmpty()) {
-                finalServices = existingServices + ":" + newService;
-            } else {
-                finalServices = newService;
-            }
-
-            // 更新无障碍服务配置
-            Settings.Secure.putString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, finalServices);
-            Settings.Secure.putString(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, "1");
-            Intent serviceIntent = new Intent(context, TouchpadAccessibilityService.class);
-            context.startService(serviceIntent);
-        }
     }
 
     @Override
@@ -126,6 +96,7 @@ public class TouchpadAccessibilityService extends AccessibilityService {
         List<AccessibilityWindowInfo> targetDisplayWindows = null;
         // 获取指定显示器上的窗口
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            if (displayId != android.view.Display.DEFAULT_DISPLAY) return false;
             targetDisplayWindows = getWindows();
         } else {
             SparseArray<List<AccessibilityWindowInfo>> windows = getWindowsOnAllDisplays();
@@ -142,7 +113,7 @@ public class TouchpadAccessibilityService extends AccessibilityService {
                 if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) {
                     continue;
                 }
-                if (window.getDisplayId() == displayId) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R || window.getDisplayId() == displayId) {
                     if (window.getLayer() > topLayer) {
                         topLayer = window.getLayer();
                         topWindow = window;

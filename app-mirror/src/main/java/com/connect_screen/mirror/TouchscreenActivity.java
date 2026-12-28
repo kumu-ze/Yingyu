@@ -40,7 +40,15 @@ public class TouchscreenActivity extends AppCompatActivity {
     // 添加计数器和时间记录变量
     private int updateCounter = 0;
     private long startTime = 0;
-    private boolean finished = false;
+    private boolean finished;
+    private boolean copyPending;
+    private com.connect_screen.shared.ControlTarget target;
+    private final Runnable nextFrame = this::captureFromSurface;
+
+    @Override public boolean onKeyDown(int key, android.view.KeyEvent event) {
+        if (com.connect_screen.mirror.job.CreateVirtualDisplay.wakeOnVolumeKey(key)) return true;
+        return super.onKeyDown(key, event);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,41 +73,28 @@ public class TouchscreenActivity extends AppCompatActivity {
         // 将绘图视图添加到根布局
         rootLayout.addView(drawView, drawViewParams);
 
-        // 创建退出文本
-        TextView exitText = new TextView(this);
-        exitText.setId(View.generateViewId());
-        exitText.setPadding(32, 32, 32, 32);
-        exitText.setText("退\n出");
-        exitText.setBackgroundColor(0x80888888);  // 半透明灰色背景
-        exitText.setTextColor(0xFFFFFFFF);  // 白色文字
-        
-        // 创建返回文本
-        TextView backText = new TextView(this);
-        backText.setId(View.generateViewId());
-        backText.setPadding(32, 32, 32, 32);
-        backText.setText("返\n回");
-        backText.setBackgroundColor(0x80888888);  // 半透明灰色背景
-        backText.setTextColor(0xFFFFFFFF);  // 白色文字
-        
-        // 设置返回按钮的布局参数，添加底部边距
-        android.widget.LinearLayout.LayoutParams backParams = new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        backParams.setMargins(0, 0, 0, 16); // 添加16dp的底部边距
-        
-        // 创建一个垂直线性布局来容纳两个按钮
+        int unit = Math.round(getResources().getDisplayMetrics().density * 4);
         android.widget.LinearLayout buttonLayout = new android.widget.LinearLayout(this);
         buttonLayout.setOrientation(android.widget.LinearLayout.VERTICAL);
-        android.widget.FrameLayout.LayoutParams buttonLayoutParams = new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
-        buttonLayoutParams.gravity = Gravity.CENTER | android.view.Gravity.END;
-        buttonLayoutParams.setMargins(0, 16, 16, 0);
-        
-        // 将两个按钮添加到线性布局中，为返回按钮应用边距
-        buttonLayout.addView(backText, backParams);
-        buttonLayout.addView(exitText);
-        
+        buttonLayout.setBackgroundResource(R.drawable.card_background);
+        buttonLayout.setPadding(unit, unit, unit, unit);
+        android.widget.FrameLayout.LayoutParams buttonLayoutParams =
+                new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.END);
+        buttonLayoutParams.setMarginEnd(4 * unit);
+        android.widget.ImageButton backText = new android.widget.ImageButton(this);
+        backText.setImageResource(R.drawable.cs_back);
+        backText.setBackgroundResource(R.drawable.btn_secondary_bg);
+        backText.setContentDescription("副屏返回，双击回到副屏应用");
+        android.widget.ImageButton exitText = new android.widget.ImageButton(this);
+        exitText.setImageResource(R.drawable.cs_close);
+        exitText.setBackgroundResource(R.drawable.btn_secondary_bg);
+        exitText.setContentDescription("关闭触摸控制");
+        buttonLayout.addView(backText, 12 * unit, 12 * unit);
+        android.widget.LinearLayout.LayoutParams exitParams =
+                new android.widget.LinearLayout.LayoutParams(12 * unit, 12 * unit);
+        exitParams.topMargin = unit;
+        buttonLayout.addView(exitText, exitParams);
+
         // 将按钮布局添加到根布局
         rootLayout.addView(buttonLayout, buttonLayoutParams);
 
@@ -149,6 +144,7 @@ public class TouchscreenActivity extends AppCompatActivity {
         // 添加长按退出功能
         exitText.setOnClickListener(v -> {
             finished = true;
+            finish();
         });
         
         // 添加返回按钮功能
@@ -178,7 +174,8 @@ public class TouchscreenActivity extends AppCompatActivity {
             }
         });
 
-        captureFromSurface();
+        target = new com.connect_screen.shared.ControlTarget(this, displayId);
+        if (!isFinishing()) captureFromSurface();
 
         // 添加对系统返回手势的处理
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -215,71 +212,61 @@ public class TouchscreenActivity extends AppCompatActivity {
         }
     }
 
-    public void captureFromSurface() {
-        if (surface == null || !surface.isValid()) {
-            Log.e("TouchscreenActivity", "Surface 无效或为空");
-            return;
-        }
-
-        if (finished) {
+    private void captureFromSurface() {
+        if (finished || isFinishing() || isDestroyed() || copyPending) return;
+        Display display = getSystemService(DisplayManager.class).getDisplay(displayId);
+        if (display == null || !display.isValid() || surface == null || !surface.isValid()) {
             finish();
             return;
         }
-
-        // 初始化或复用 bufferBitmap
         if (bufferBitmap == null || bufferBitmap.isRecycled()) {
-            DisplayManager displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
-            Display display = displayManager.getDisplay(displayId);
-            bufferBitmap = Bitmap.createBitmap(
-                    Math.max(display.getWidth(), display.getHeight()),
-                    Math.min(display.getWidth(), display.getHeight()),
-                    Bitmap.Config.ARGB_8888
-            );
+            android.graphics.Point size = new android.graphics.Point();
+            display.getRealSize(size);
+            if (size.x <= 0 || size.y <= 0) {
+                finish();
+                return;
+            }
+            bufferBitmap = Bitmap.createBitmap(Math.max(size.x, size.y), Math.min(size.x, size.y),
+                    Bitmap.Config.ARGB_8888);
         }
-
-        // 使用 PixelCopy API 从 Surface 复制到位图
-        PixelCopy.request(
-                surface,
-                new Rect(0, 0, bufferBitmap.getWidth(), bufferBitmap.getHeight()),
-                bufferBitmap,
-                copyResult -> {
-                    if (copyResult == PixelCopy.SUCCESS) {
-                        // 交换bitmap
-                        Bitmap temp = drawView.bitmap;
-                        updateImage(bufferBitmap);
-                        bufferBitmap = temp;
-
-                        // 安排下一次捕获
-                        handler.postDelayed(this::captureFromSurface, 30);
-                    } else {
-                        if (copyResult == 3) {
-                            handler.postDelayed(this::captureFromSurface, 1000);
-                        } else {
-                            Log.e("TouchscreenActivity", "PixelCopy 失败: " + copyResult);
-                        }
-                    }
-                },
-                handler
-        );
+        try {
+            copyPending = true;
+            PixelCopy.request(surface, bufferBitmap, result -> {
+                copyPending = false;
+                if (finished || isFinishing() || isDestroyed()) return;
+                if (result == PixelCopy.SUCCESS) {
+                    Bitmap previous = drawView.bitmap;
+                    updateImage(bufferBitmap);
+                    bufferBitmap = previous;
+                    handler.postDelayed(nextFrame, 30);
+                } else if (result == PixelCopy.ERROR_SOURCE_NO_DATA || result == PixelCopy.ERROR_TIMEOUT) {
+                    handler.postDelayed(nextFrame, 100);
+                } else {
+                    State.log("副屏画面已不可用，退出触控");
+                    finish();
+                }
+            }, handler);
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            copyPending = false;
+            finish();
+        }
     }
 
-    @Override
-    protected void onDestroy() {
+    @Override protected void onDestroy() {
+        finished = true;
+        handler.removeCallbacks(nextFrame);
+        if (target != null) target.close();
+        // PixelCopy can still own the buffer. Drop references instead of recycling it in flight.
+        if (drawView != null) drawView.bitmap = null;
+        bufferBitmap = null;
+        surface = null;
         super.onDestroy();
-        // 清理两个 bitmap
-        if (drawView.bitmap != null && !drawView.bitmap.isRecycled()) {
-            drawView.bitmap.recycle();
-            drawView.bitmap = null;
-        }
-        if (bufferBitmap != null && !bufferBitmap.isRecycled()) {
-            bufferBitmap.recycle();
-            bufferBitmap = null;
-        }
     }
 
     // 添加注入按键事件的方法
     private void injectKeyEvent(int keyCode, long downTime, long eventTime, int action) {
         IInputManager inputManager = ServiceUtils.getInputManager();
+        if (inputManager == null || getSystemService(DisplayManager.class).getDisplay(displayId) == null) return;
         TouchpadActivity.setFocus(inputManager, displayId);
         KeyEvent event = new KeyEvent(downTime, eventTime, action, keyCode, 0);
         KeyEventHidden eventHidden = Refine.unsafeCast(event);
@@ -330,17 +317,15 @@ public class TouchscreenActivity extends AppCompatActivity {
         private int getDisplayRotation() {
             DisplayManager displayManager = (DisplayManager) getContext().getSystemService(Context.DISPLAY_SERVICE);
             Display display = displayManager.getDisplay(displayId);
-            return display.getRotation();
+            return display != null ? display.getRotation() : Surface.ROTATION_0;
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            if (bitmap == null || bitmap.isRecycled()) {
+            if (inputManager == null || bitmap == null || bitmap.isRecycled()) {
                 return false;
             }
 
-            // 创建一个新的事件用于注入
-            MotionEvent transformedEvent = MotionEvent.obtain(event);
             
             // 获取触摸点数量
             int pointerCount = event.getPointerCount();
@@ -354,7 +339,6 @@ public class TouchscreenActivity extends AppCompatActivity {
                 points[i * 2 + 1] = event.getY(i);
             }
             
-            Log.d("TouchscreenActivity", "映射前的点: [" + points[0] + ", " + points[1] + "]");
             
             // 应用逆矩阵转换坐标
             inverseMatrix.mapPoints(points);
@@ -417,7 +401,6 @@ public class TouchscreenActivity extends AppCompatActivity {
                 points[i * 2 + 1] = Math.max(0, Math.min(points[i * 2 + 1], maxHeight - 1));
             }
             
-            Log.d("TouchscreenActivity", "映射后的点: [" + points[0] + ", " + points[1] + "], 旋转角度: " + rotation);
             
             // 使用转换后的坐标创建新的MotionEvent
             MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[pointerCount];
@@ -454,11 +437,9 @@ public class TouchscreenActivity extends AppCompatActivity {
             );
             
             // 注入转换后的事件
-            injectMotionEvent(newEvent);
-            
-            // 回收事件对象
-            newEvent.recycle();
-            transformedEvent.recycle();
+            try { injectMotionEvent(newEvent); }
+            catch (RuntimeException | LinkageError error) { Log.w(TAG, "触摸输入已断开", error); }
+            finally { newEvent.recycle(); }
             
             return true;
         }

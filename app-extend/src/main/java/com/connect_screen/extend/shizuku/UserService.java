@@ -16,9 +16,7 @@ import rikka.shizuku.SystemServiceHelper;
 
 public class UserService extends IUserService.Stub  {
     private Context context;
-    private boolean listenVolumeKey = false;
-    private Process listenVolumeKeyProcess;
-    private Thread volumeKeyThread;
+    private final com.connect_screen.shared.VolumeWake volumeWake = new com.connect_screen.shared.VolumeWake();
 
     public UserService() {
         Log.i("UserService", "constructor");
@@ -36,7 +34,7 @@ public class UserService extends IUserService.Stub  {
     @Override
     public void destroy() {
         Log.i("UserService", "destroy");
-        stopListenVolumeKey();
+        setScreenPower(SurfaceControl.POWER_MODE_NORMAL);
         System.exit(0);
     }
 
@@ -46,25 +44,26 @@ public class UserService extends IUserService.Stub  {
     }
 
     @Override
-    public String fetchLogs() throws RemoteException  {
+    public String fetchLogs() throws RemoteException {
+        // Only collect projection diagnostics. Do not export the system-wide log or write Downloads.
         try {
-            Process process = Runtime.getRuntime().exec("logcat -d -f /sdcard/Download/安卓屏连.log");
-            java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(process.getInputStream()));
-
-            StringBuilder output = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append("\n");
+            Process process = new ProcessBuilder("logcat", "-d", "-t", "600", "-s",
+                    "ConnectScreen:I", "PanelPower:I", "WiredDisplayService:W", "BridgeActivity:W",
+                    "MirrorActivity:W", "TouchscreenActivity:W").start();
+            try (java.io.BufferedReader log = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream()))) {
+                StringBuilder text = new StringBuilder();
+                String line;
+                while ((line = log.readLine()) != null) {
+                    text.append(line).append("\n");
+                    if (text.length() > 64000) text.delete(0, text.length() - 64000);
+                }
+                return text.toString();
+            } finally {
+                process.destroy();
             }
-
-            reader.close();
-            process.waitFor();
-
-            return output.toString();
-        } catch (Exception e) {
-            Log.e("UserService", "logcat -d failed", e);
-            throw new RemoteException("Failed to execute logcat -d: " + e.getMessage());
+        } catch (java.io.IOException failure) {
+            throw new RemoteException("无法读取投屏日志");
         }
     }
 
@@ -91,104 +90,42 @@ public class UserService extends IUserService.Stub  {
         }
     }
 
-    public void setScreenPower(int powerMode) {
-        Log.i("UserService", "try to setScreenPower: " + powerMode);
-        IDisplayManager displayManager = IDisplayManager.Stub.asInterface(SystemServiceHelper.getSystemService(Context.DISPLAY_SERVICE));
-        if (Build.VERSION.SDK_INT >= 35) {
-            if (powerMode == SurfaceControl.POWER_MODE_OFF) {
-                try {
-                    displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, false);
-                    Log.i("UserService", "requestDisplayPower by bool");
-                } catch(Throwable e) {
-                    Log.e("UserService", "failed to power off screen", e);
-                    try {
-                        displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, SurfaceControl.POWER_MODE_OFF);
-                        Log.i("UserService", "requestDisplayPower by int");
-                    } catch(Throwable e2) {
-                        Log.e("UserService", "failed to power off screen", e2);
-                    }
-                }
-            } else {
-                try {
-                    displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, true);
-                    Log.i("UserService", "requestDisplayPower by bool");
-                } catch (Throwable e) {
-                    Log.e("UserService", "failed to power up screen", e);
-                    try {
-                        displayManager.requestDisplayPower(Display.DEFAULT_DISPLAY, SurfaceControl.POWER_MODE_NORMAL);
-                        Log.i("UserService", "requestDisplayPower by int");
-                    } catch(Throwable e2) {
-                        Log.e("UserService", "failed to power up screen", e2);
-                    }
-                }
-            }
-        } else {
-            IBinder d = SurfaceControl.getBuiltInDisplay();
-            if (d == null) {
-                Log.i("UserService", "Could not get built-in display");
-            } else {
-                SurfaceControl.setDisplayPowerMode(d, powerMode);
-                Log.i("UserService", "setDisplayPowerMode success");
-            }
-        }
+    private final com.connect_screen.shared.PanelPower panel =
+            new com.connect_screen.shared.PanelPower(blank -> {
+                IBinder token = SurfaceControl.getBuiltInDisplay();
+                return token != null && SurfaceControl.setDisplayPowerMode(token,
+                        blank ? SurfaceControl.POWER_MODE_OFF : SurfaceControl.POWER_MODE_NORMAL);
+            }, volumeWake::stop);
+
+    @Override public synchronized boolean blankInternalDisplay(IBinder client) throws RemoteException {
+        if (!panel.blank(client)) return false;
+        startListenVolumeKey();
+        return true;
     }
 
-    public void startListenVolumeKey() throws RemoteException {
-        if (listenVolumeKey) {
-            return;
-        }
-        listenVolumeKey = true;
-        Thread thread = new Thread(() -> {
-            try {
-                listenVolumeKeyProcess = Runtime.getRuntime().exec("getevent");
-                java.io.BufferedReader reader = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(listenVolumeKeyProcess.getInputStream()));
-                while (true) {
-                    String line = reader.readLine();
-                    if (line == null || !listenVolumeKey) {
-                        break;
-                    }
-                    if (!line.endsWith("0000 0000 00000000") &&
-                        (line.endsWith("0001 0072 00000001") || line.endsWith("0001 0073 00000001"))) {
-                        Log.i("UserService", "try to exit pure black activity");
-                        setScreenPower(SurfaceControl.POWER_MODE_NORMAL);
-                        if (context != null) {
-                            Intent intent = new Intent("com.connect_screen.extend.EXIT_PURE_BLACK");
-                            intent.setPackage("com.connect_screen.extend");
-                            context.sendBroadcast(intent);
-                        } else {
-                            Log.i("UserService", "context is null, can not send EXIT_PURE_BLACK");
-                        }
-                    }
-                }
-                reader.close();
-                listenVolumeKeyProcess.waitFor();
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    listenVolumeKeyProcess.destroyForcibly();
-                } else {
-                    listenVolumeKeyProcess.destroy();
-                }
-            } catch (Exception e) {
-                Log.e("UserService", "Listen volume key failed", e);
+    @Override public synchronized boolean setScreenPower(int mode) {
+        if (mode != SurfaceControl.POWER_MODE_NORMAL) return false;
+        if (!panel.restore()) return false;
+        stopListenVolumeKey();
+        return true;
+    }
+
+    @Override public boolean isPanelBlank() {
+        return panel.isBlank();
+    }
+
+    private void startListenVolumeKey() {
+        volumeWake.start(() -> {
+            if (!setScreenPower(SurfaceControl.POWER_MODE_NORMAL)) return;
+            if (context != null) {
+                Intent exit = new Intent("com.connect_screen.extend.EXIT_PURE_BLACK");
+                exit.setPackage("com.connect_screen.extend");
+                context.sendBroadcast(exit);
             }
         });
-        volumeKeyThread = thread;
-        thread.start();
     }
 
-    public void stopListenVolumeKey() {
-        listenVolumeKey = false;
-        if (listenVolumeKeyProcess != null) {
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                listenVolumeKeyProcess.destroyForcibly();
-            } else {
-                listenVolumeKeyProcess.destroy();
-            }
-            listenVolumeKeyProcess = null;
-        }
-        if (volumeKeyThread != null) {
-            volumeKeyThread.interrupt();
-            volumeKeyThread = null;
-        }
+    @Override public void stopListenVolumeKey() {
+        volumeWake.stop();
     }
 }

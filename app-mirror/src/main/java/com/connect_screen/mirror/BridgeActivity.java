@@ -37,11 +37,18 @@ public class BridgeActivity extends AppCompatActivity {
     }
 
     private SurfaceView surfaceView;
+    private ImageReader fallbackImageReader;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
+    private boolean returnToMainActivity = true;
 
     // 添加坐标调整方法
     private static float[] adjustTouchCoordinates(float x, float y, int rotation,
                                                   int targetWidth, int targetHeight, int sourceWidth, int sourceHeight) {
         // 计算缩放比例
+        if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) {
+            return new float[]{x, y};
+        }
         float scaleX = (float) targetWidth / sourceWidth;
         float scaleY = (float) targetHeight / sourceHeight;
 
@@ -76,8 +83,9 @@ public class BridgeActivity extends AppCompatActivity {
         if (State.mirrorVirtualDisplay == null) {
             return;
         }
-        State.mirrorVirtualDisplay.release();
+        android.hardware.display.VirtualDisplay display = State.mirrorVirtualDisplay;
         State.mirrorVirtualDisplay = null;
+        display.release();
     }
 
     @Override
@@ -114,28 +122,73 @@ public class BridgeActivity extends AppCompatActivity {
         // 创建并设置 SurfaceView
         surfaceView = new SurfaceView(this);
         VirtualDisplayArgs args = getIntent().getParcelableExtra("virtualDisplayArgs");
+        if (args == null || args.width <= 0 || args.height <= 0 || args.dpi <= 0) {
+            returnToMainActivity = false;
+            State.log("Bridge Activity 缺少有效的虚拟显示参数");
+            finish();
+            return;
+        }
         
         surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
             public void surfaceCreated(SurfaceHolder holder) {
                 Surface surface = holder.getSurface();
-                
-                if (State.mirrorVirtualDisplay == null) {
-                    stopVirtualDisplay();
-                    State.mirrorVirtualDisplay = CreateVirtualDisplay.createVirtualDisplay(args, surface);
-                } else {
-                    State.mirrorVirtualDisplay.setSurface(surface);
+                if (surface == null || !surface.isValid()) {
+                    returnToMainActivity = false;
+                    State.log("Bridge Activity 收到无效的 Surface");
+                    finish();
+                    return;
+                }
+                try {
+                    if (State.mirrorVirtualDisplay == null) {
+                        stopVirtualDisplay();
+                        State.mirrorVirtualDisplay = CreateVirtualDisplay.createVirtualDisplay(args, surface);
+                    } else {
+                        State.mirrorVirtualDisplay.setSurface(surface);
+                    }
+                } catch (RuntimeException | LinkageError exception) {
+                    returnToMainActivity = false;
+                    State.log("桥接失败，尝试直连，" + exception.getMessage());
+                    launchDirect();
+                    finish();
+                    return;
+                }
+                if (State.mirrorVirtualDisplay == null
+                        || State.mirrorVirtualDisplay.getDisplay() == null) {
+                    returnToMainActivity = false;
+                    State.log("Bridge Activity 未获得有效的虚拟显示器");
+                    finish();
+                    return;
                 }
                 int mirrorDisplayId = State.mirrorVirtualDisplay.getDisplay().getDisplayId();
                 String selectedAppPackage = Pref.getSelectedAppPackage();
-                ServiceUtils.launchPackage(BridgeActivity.this, selectedAppPackage, mirrorDisplayId);
+                if (!ServiceUtils.launchPackage(BridgeActivity.this, selectedAppPackage, mirrorDisplayId)) {
+                    returnToMainActivity = false;
+                    stopVirtualDisplay();
+                    launchDirect();
+                    finish();
+                    return;
+                }
+                State.refreshMainActivity();
+                CreateVirtualDisplay.powerOffScreen();
                 if (ShizukuUtils.hasPermission()) {
                     InputRouting.bindAllExternalInputToDisplay(mirrorDisplayId);
                 }
                 InputRouting.moveImeToExternal(mirrorDisplayId);
-                DisplayManager displayManager2 = (DisplayManager) BridgeActivity.this
+                displayManager = (DisplayManager) BridgeActivity.this
                         .getSystemService(Context.DISPLAY_SERVICE);
-                displayManager2.registerDisplayListener(new DisplayManager.DisplayListener() {
+                if (displayManager == null) {
+                    State.log("无法获取显示器服务，跳过显示器监听");
+                    return;
+                }
+                if (displayListener != null) {
+                    try {
+                        displayManager.unregisterDisplayListener(displayListener);
+                    } catch (RuntimeException ignored) {
+                        // The previous surface may already have been destroyed.
+                    }
+                }
+                displayListener = new DisplayManager.DisplayListener() {
                     @Override
                     public void onDisplayAdded(int i) {
 
@@ -143,9 +196,11 @@ public class BridgeActivity extends AppCompatActivity {
 
                     @Override
                     public void onDisplayRemoved(int i) {
-                        if (i == mirrorDisplayId) {
+                        if (i == mirrorDisplayId && State.lastSingleAppDisplay == i) {
+                            State.lastSingleAppDisplay = 0;
                             CreateVirtualDisplay.powerOnScreen();
-                            ExitAll.execute(State.getContext(), false);
+                            finish();
+                            State.refreshMainActivity();
                         }
                     }
 
@@ -153,7 +208,13 @@ public class BridgeActivity extends AppCompatActivity {
                     public void onDisplayChanged(int i) {
 
                     }
-                }, null);
+                };
+                try {
+                    displayManager.registerDisplayListener(displayListener, null);
+                } catch (RuntimeException exception) {
+                    State.log("注册虚拟显示监听失败: " + exception.getMessage());
+                    displayListener = null;
+                }
             }
 
             @Override
@@ -162,8 +223,20 @@ public class BridgeActivity extends AppCompatActivity {
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
                 if (State.mirrorVirtualDisplay != null) {
-                    ImageReader imageReader = ImageReader.newInstance(args.width, args.height, 1, 2);
-                    State.mirrorVirtualDisplay.setSurface(imageReader.getSurface());
+                    ImageReader replacement = null;
+                    try {
+                        replacement = ImageReader.newInstance(args.width, args.height, android.graphics.PixelFormat.RGBA_8888, 2);
+                        State.mirrorVirtualDisplay.setSurface(replacement.getSurface());
+                        if (fallbackImageReader != null) {
+                            fallbackImageReader.close();
+                        }
+                        fallbackImageReader = replacement;
+                    } catch (RuntimeException exception) {
+                        if (replacement != null) {
+                            replacement.close();
+                        }
+                        State.log("Surface 销毁后切换备用画面失败: " + exception.getMessage());
+                    }
                 }
             }
         });
@@ -172,6 +245,10 @@ public class BridgeActivity extends AppCompatActivity {
         surfaceView.setOnTouchListener((v, event) -> {
             if (State.mirrorVirtualDisplay != null) {
                 Display virtualDisplay = State.mirrorVirtualDisplay.getDisplay();
+                if (virtualDisplay == null || surfaceView.getWidth() <= 0
+                        || surfaceView.getHeight() <= 0) {
+                    return true;
+                }
                 int rotation = virtualDisplay.getRotation();
                 int displayId = virtualDisplay.getDisplayId();
 
@@ -187,7 +264,10 @@ public class BridgeActivity extends AppCompatActivity {
                 MotionEventHidden motionEventHidden = Refine.unsafeCast(event);
                 motionEventHidden.setDisplayId(displayId);
                 try {
-                    ServiceUtils.getInputManager().injectInputEvent(event, 0);
+                    android.hardware.input.IInputManager inputManager = ServiceUtils.getInputManager();
+                    if (inputManager != null) {
+                        inputManager.injectInputEvent(event, 0);
+                    }
                 } catch (Exception e) {
                     Log.e("BridgeActivity", "注入触摸事件失败", e);
                 }
@@ -198,15 +278,45 @@ public class BridgeActivity extends AppCompatActivity {
         setContentView(surfaceView);
     }
 
+    private void launchDirect() {
+        int id = getIntent().getIntExtra("outputDisplayId", -1);
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm == null || id <= 0 || !com.connect_screen.mirror.job.ProjectViaMirror
+                .launchDirect(this, dm.getDisplay(id))) {
+            State.showErrorStatus("无法启动独立副屏，请检查显示器及所选应用");
+        }
+    }
+
     @Override
     protected void onDestroy() {
         Log.i("BridgeActivity", "BridgeActivity onDestroy");
+        if (displayManager != null && displayListener != null) {
+            try {
+                displayManager.unregisterDisplayListener(displayListener);
+            } catch (RuntimeException exception) {
+                Log.w("BridgeActivity", "注销虚拟显示监听失败", exception);
+            }
+            displayListener = null;
+            displayManager = null;
+        }
+        if (fallbackImageReader != null) {
+            fallbackImageReader.close();
+            fallbackImageReader = null;
+        }
         super.onDestroy();
-        Intent intent = new Intent(this, MirrorMainActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        ActivityOptions options = ActivityOptions.makeBasic();
-        options.setLaunchDisplayId(0);
-        this.startActivity(intent, options.toBundle());
-        instance = null;
+        if (instance == this) {
+            instance = null;
+        }
+        if (returnToMainActivity && !isChangingConfigurations()) {
+            try {
+                Intent intent = new Intent(this, MirrorMainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setLaunchDisplayId(0);
+                startActivity(intent, options.toBundle());
+            } catch (RuntimeException exception) {
+                Log.w("BridgeActivity", "返回主界面失败", exception);
+            }
+        }
     }
 }

@@ -4,6 +4,7 @@ import com.connect_screen.extend.State;
 import com.connect_screen.extend.shizuku.PermissionManager;
 
 import android.content.ContentResolver;
+import android.app.Activity;
 import android.provider.Settings;
 import android.view.Display;
 
@@ -30,7 +31,12 @@ public class TermuxDisablePhantomProcess implements Job {
     private void disablePhantomProcsMonitoring() {
         if (PermissionManager.grant("android.permission.WRITE_SECURE_SETTINGS")) {
             try {
-                ContentResolver contentResolver = State.currentActivity.get().getContentResolver();
+                Activity activity = State.getCurrentActivity();
+                if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                    State.log("当前没有可用的界面，跳过关闭 phantom process 监控");
+                    return;
+                }
+                ContentResolver contentResolver = activity.getContentResolver();
                 if (Settings.Global.getInt(contentResolver, "settings_enable_monitor_phantom_procs", 0) == 0) {
                     return;
                 }

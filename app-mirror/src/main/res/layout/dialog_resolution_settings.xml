@@ -8,9 +8,9 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="这个分辨率只是控制 displaylink 芯片的扩展坞输出分辨率。如果是 typec 直连屏幕则改不了分辨率，完全看安卓操作系统自动分配的分辨率。如果是 moonlight 无线投屏，可以在 moonlight 的设置里修改分辨率和码率。"
+        android:text="@string/cs_output_resolution_hint"
         android:textSize="14sp"
-        android:textColor="#757575"
+        android:textColor="@color/text_secondary"
         android:layout_marginBottom="16dp"/>
 
     <LinearLayout
@@ -23,7 +23,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="预设分辨率"
+            android:text="@string/cs_resolution_presets"
             android:textSize="16sp"/>
 
         <Spinner
@@ -41,7 +41,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="宽度: "
+            android:text="@string/cs_width" android:layout_marginEnd="8dp"
             android:textSize="16sp"/>
 
         <EditText
@@ -49,8 +49,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:inputType="number"
-            android:hint="宽度"/>
+            android:inputType="number" android:maxLength="4" android:importantForAutofill="no" android:minHeight="48dp"
+            android:hint="@string/cs_width"/>
     </LinearLayout>
 
     <LinearLayout
@@ -63,7 +63,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="高度: "
+            android:text="@string/cs_height" android:layout_marginEnd="8dp"
             android:textSize="16sp"/>
 
         <EditText
@@ -71,8 +71,8 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:inputType="number"
-            android:hint="高度"/>
+            android:inputType="number" android:maxLength="4" android:importantForAutofill="no" android:minHeight="48dp"
+            android:hint="@string/cs_height"/>
     </LinearLayout>
 
     <LinearLayout
@@ -84,7 +84,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="刷新率:"
+            android:text="@string/cs_refresh_rate"
             android:layout_marginEnd="8dp"/>
 
         <EditText
@@ -92,7 +92,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:inputType="number"
-            android:hint="Hz"/>
+            android:inputType="number" android:maxLength="4" android:importantForAutofill="no" android:minHeight="48dp"
+            android:hint="@string/cs_hz"/>
     </LinearLayout>
 </LinearLayout> 

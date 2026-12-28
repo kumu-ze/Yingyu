@@ -2,4 +2,17 @@
 plugins {
     alias(libs.plugins.android.application) apply false
     id 'dev.rikka.tools.refine' version '4.1.0' apply false
-} 
+}
+
+// Keep generated files off the system drive. The PowerShell build entry point
+// also redirects Gradle, Android, and temporary-file caches to this directory.
+def externalBuildRoot = System.getenv('CONNECT_SCREEN_BUILD_ROOT')
+if (!externalBuildRoot && System.getProperty('os.name').startsWith('Windows')
+        && new File('E:/Cache').isDirectory()) {
+    externalBuildRoot = 'E:/Cache/ConnectScreen'
+}
+if (externalBuildRoot) {
+    allprojects {
+        layout.buildDirectory.set(new File(externalBuildRoot, "build/${project.name}"))
+    }
+}
