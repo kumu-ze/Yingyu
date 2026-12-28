@@ -3,8 +3,8 @@
 <p align="center"><strong>外屏放演示文稿，手机看讲稿。也可以让两块屏幕显示同一幅画面。</strong></p>
 
 <p align="center">
-  <a href="https://github.com/kumu-ze/Yingyu/releases/download/v3.0.4/Yingyu-3.0.4-direct.apk"><strong>下载 3.0.4 直连版 APK</strong></a> ·
-  <a href="https://github.com/kumu-ze/Yingyu/releases/tag/v3.0.4">预发布说明与校验值</a> ·
+  <a href="https://github.com/kumu-ze/Yingyu/releases/download/v3.0.4/Yingyu-3.0.4-direct.apk"><strong>下载 3.0.4 正式版 APK（有线直连）</strong></a> ·
+  <a href="https://github.com/kumu-ze/Yingyu/releases/tag/v3.0.4">发布说明与校验值</a> ·
   <a href="APK编译说明.md">从源码构建</a> ·
   <a href="BUILD_OUTPUT.md">验证记录</a>
 </p>
@@ -26,7 +26,7 @@
 
 **只想让外屏单独跑一个应用，直连版就够了。** 先确认设备支持 USB-C 视频输出，线缆和转接器也要支持视频。只有充电和数据功能的 USB-C 口无法靠安装应用开启视频输出。
 
-> 3.0.4 是调试签名的预发布版，直连包已关闭应用调试。实体外屏验证仍待完成。[查看测试范围](BUILD_OUTPUT.md)。3.x 已移除 Moonlight / Sunshine 无线串流，[v2.0](https://github.com/kumu-ze/Yingyu/releases/tag/v2.0) 保留为历史版本。
+> 3.0.4 正式版沿用已测试的直连 APK，使用调试签名，已关闭应用调试。已安装同版的用户无需重装。[查看测试范围](BUILD_OUTPUT.md)。3.x 已移除 Moonlight / Sunshine 无线串流，[v2.0](https://github.com/kumu-ze/Yingyu/releases/tag/v2.0) 保留为历史版本。
 
 ## 第一次连接
 

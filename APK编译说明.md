@@ -1,6 +1,6 @@
 # 构建映屿
 
-只想安装直连版，可从 [3.0.4 预发布页](https://github.com/kumu-ze/Yingyu/releases/tag/v3.0.4) 下载 APK。以下步骤用于自行构建、修改和测试。
+只想安装直连版，可从 [3.0.4 正式版发布页](https://github.com/kumu-ze/Yingyu/releases/tag/v3.0.4) 下载 APK。以下步骤用于自行构建、修改和测试。
 
 ## 准备环境
 
